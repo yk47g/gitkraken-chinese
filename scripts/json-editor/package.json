@@ -1,0 +1,21 @@
+{
+  "name": "comparator-json-editor",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "node build.mjs"
+  },
+  "dependencies": {
+    "@codemirror/commands": "6.11.2",
+    "@codemirror/lang-json": "6.0.2",
+    "@codemirror/language": "6.13.1",
+    "@codemirror/search": "6.7.3",
+    "@codemirror/state": "6.7.6",
+    "@codemirror/view": "6.44.2",
+    "@lezer/highlight": "1.2.5",
+    "diff": "9.0.0"
+  },
+  "devDependencies": {
+    "esbuild": "0.28.2"
+  }
+}

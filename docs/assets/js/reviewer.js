@@ -2,14 +2,14 @@
  * @file 可选 AI 校对的独立配置、本地候选筛选、请求缓存与建议编辑。
  */
 
-/* global axios, MODEL_LOAD_DELAY, MODEL_KEY_MIN_LENGTH */
+/* global axios, MODEL_LOAD_DELAY, MODEL_KEY_MIN_LENGTH, ComparatorTextDiff */
 
 /** 每批校对的条目数上限。 */
 const REVIEW_BATCH_SIZE = 20;
 /** 每批上下文的字符数上限，避免一次提交过多文本。 */
 const REVIEW_BATCH_CHAR_LIMIT = 24000;
 /** 校对协议版本，用于隔离不同规则和响应格式的缓存。 */
-const REVIEW_PROTOCOL_VERSION = 2;
+const REVIEW_PROTOCOL_VERSION = 3;
 /** README 已收录的官方术语出处，供相应候选引用，不由模型自行补造。 */
 const REVIEW_TERM_SOURCES = {
   'term:Annotated Tag': 'https://git-scm.com/book/zh/v2/附录-C:-Git-命令-检查与比较',
@@ -25,7 +25,8 @@ const REVIEW_POLICY = `校对 GitKraken 中文译文，只提供建议。输入�
 WIP 保留，Work In Progress 全称翻译。普通描述及正常句子中的缩写按语境翻译，代码、命令、URL 和标识符保留。
 候选原因仅表示值得检查，不是已成立的错误。全面检查所给条目的误译、漏译、术语和不必要重译。
 每项只能返回一个结论：pass、issue 或 uncertain。issue 必须引用所给规则 ID，引用实际新英文和当前译文中的非空片段，解释具体问题并提出建议。
-只返回 JSON 数组，每项结构为 {id,status,ruleId,sourceQuote,translationQuote,reason,suggestion,replacement}。
+只返回 JSON 对象 {"reviews":[...]}，reviews 中每项结构为 {id,status,ruleId,sourceQuote,translationQuote,reason,suggestion,replacement}。
+每个输入 id 必须原样返回一次，不以键名代替 id。sourceQuote 和 translationQuote 必须逐字摘录对应输入，不能改写、补省略号或转义两次。
 replacement 仅在 issue 且能给出确定修正时提供完整的新译文字符串，绝不能写说明、局部片段或操作指令；其它情况返回 null。完整译文须保留原文占位符、模板表达式及控制字符。
 pass 的其它文本字段均返回空字符串，replacement 返回 null。uncertain 解释信息不足之处，不宣称已经确认错误。不输出 Markdown 围栏或额外文字。`;
 
@@ -43,13 +44,12 @@ const comparatorReviewer = {
       reviewModelTimer: null,
       reviewModelRequestId: 0,
       reviewModelDismissedSource: '',
-      reviewSaveMessage: '',
-      reviewSaveMessageType: 'success',
       reviewCache: new Map(),
       reviewErrors: new Map(),
       reviewDrafts: new Map(),
       reviewDecisions: new Map(),
       reviewFilter: 'attention',
+      reviewFilters: [{value: 'attention', label: '待处理'}, {value: 'handled', label: '已处理'}, {value: 'all', label: '全部'}],
       reviewEditMessage: '',
       isReviewing: false,
       reviewStopRequested: false,
@@ -125,14 +125,6 @@ const comparatorReviewer = {
       return this.reviewModelCatalog?.status === 'loading';
     },
     /**
-     * 获取结束后展示保存步骤，是否可用由当前 API 状态决定。
-     * @return {boolean} 是否已完成模型获取。
-     */
-    reviewModelsCompleted() {
-      if (!this.reviewCustomConfig) return Boolean(this.modelsLoadCompleted[this.reviewConfig.provider]);
-      return ['ready', 'error'].includes(this.reviewModelCatalog?.status);
-    },
-    /**
      * 返回与翻译区一致的模型状态文案。
      * @return {string} 加载或失败提示。
      */
@@ -192,15 +184,72 @@ const comparatorReviewer = {
       return {items, batches: this.makeReviewBatches(pending), skipped, error: ''};
     },
     /**
-     * 按处理状态筛选编辑区，已通过项可在全部条目中查看。
+     * 按新旧英文缓存增强差异片段，译文编辑和校对筛选复用计算结果。
+     * @return {Map<string, Object>} 以范围和键名标识的两侧原文片段。
+     */
+    reviewSourceSegments() {
+      const oldEnglish = new Map(this.menuStringsOldEn.map(item => [JSON.stringify([item.scope, item.key]), item.value]));
+      const segments = new Map();
+      for (const item of this.menuStringsNewEn) {
+        const id = JSON.stringify([item.scope, item.key]);
+        if (oldEnglish.has(id) && oldEnglish.get(id) !== item.value) {
+          segments.set(id, ComparatorTextDiff.split(oldEnglish.get(id), item.value));
+        }
+      }
+      return segments;
+    },
+    /**
+     * 按处理状态筛选编辑区，附加原文差异和本地匹配依据，已通过项可在全部条目中查看。
      * @return {Array<Object>} 当前显示的校对条目。
      */
     reviewEditorItems() {
       return this.reviewPlan.items.filter(item => this.reviewFilter === 'all' ||
-        (this.reviewFilter === 'handled' ? item.handled : !item.handled && item.result?.status !== 'pass'));
+        (this.reviewFilter === 'handled' ? item.handled : !item.handled && item.result?.status !== 'pass'))
+        .map(item => ({...item, segments: this.reviewSourceSegments.get(item.record.id),
+          matches: this.getReviewMatchDetails(item.record)}));
+    },
+    /**
+     * 汇总与筛选条件一致的条目数，未校对和失败条目仍归入待处理。
+     * @return {{attention: number, handled: number, all: number}} 各筛选项计数。
+     */
+    reviewCounts() {
+      const items = this.reviewPlan.items;
+      return {
+        attention: items.filter(item => !item.handled && item.result?.status !== 'pass').length,
+        handled: items.filter(item => item.handled).length,
+        all: items.length
+      };
     }
   },
   methods: {
+    /**
+     * 合并原因和建议中的重复段落，比较时忽略空白差异，保留原有表述及缓存内容。
+     * @param {Object} result 当前或历史校对结论。
+     * @return {string[]} 按原因、建议顺序排列的非空唯一段落。
+     */
+    getReviewOpinionParagraphs(result) {
+      const seen = new Set();
+      const paragraphs = [];
+      for (const value of [result.reason, result.suggestion]) {
+        if (typeof value !== 'string' || !value.trim()) continue;
+        const key = value.trim().replace(/\s+/g, ' ');
+        if (seen.has(key)) continue;
+        seen.add(key);
+        paragraphs.push(value.trim());
+      }
+      return paragraphs;
+    },
+    /**
+     * 将校对及人工处理状态映射为可读标签和语义色。
+     * @param {Object} item 当前校对条目。
+     * @return {{label: string, tone: string}} 状态显示信息。
+     */
+    getReviewDisplayStatus(item) {
+      if (item.handled) return {label: {accepted: '已采纳', edited: '已修改', kept: '已保留'}[item.decision.action], tone: 'handled'};
+      if (item.error) return {label: '校对失败', tone: 'error'};
+      const status = item.result?.status;
+      return {label: {pass: '未发现问题', issue: '建议检查', uncertain: '待确认'}[status] || '待校对', tone: status || 'pending'};
+    },
     /**
      * 读取当前内容对应的编辑草稿，不改变导出 JSON。
      * @param {Object} item 校对条目。
@@ -216,6 +265,14 @@ const comparatorReviewer = {
      */
     setReviewDraft(item, value) {
       this.reviewDrafts.set(item.fingerprint, value);
+      this.reviewEditMessage = '';
+    },
+    /**
+     * 放弃本条未保存的草稿，文本框恢复当前 JSON 中的译文。
+     * @param {Object} item 当前编辑条目。
+     */
+    cancelReviewEdit(item) {
+      this.reviewDrafts.delete(item.fingerprint);
       this.reviewEditMessage = '';
     },
     /**
@@ -270,7 +327,7 @@ const comparatorReviewer = {
       return true;
     },
     /**
-     * 保留当前译文并标记已处理，不修改 JSON 或发起请求。
+     * 保留当前译文并标记已处理，清除未保存草稿，不修改 JSON 或发起请求。
      * @param {Object} item 校对条目。
      * @return {boolean} 是否记录成功。
      */
@@ -279,10 +336,11 @@ const comparatorReviewer = {
       if (!current || !current.result) return false;
       this.reviewDecisions.set(current.fingerprint, {action: 'kept', before: current.record,
         result: current.result, previous: current.decision});
+      this.cancelReviewEdit(current);
       return true;
     },
     /**
-     * 撤销当前有效的人工处理，只恢复该条目的原始 JSON 字符串。
+     * 撤销当前有效的人工处理并清除草稿，只恢复该条目的原始 JSON 字符串。
      * @param {Object} item 校对条目。
      * @return {boolean} 是否撤销成功。
      */
@@ -305,12 +363,12 @@ const comparatorReviewer = {
       return true;
     },
     /**
-     * 手动编辑任一校对字段时切换到独立配置，服务切换不复用其它服务的密钥。
+     * 手动编辑校对字段后立即生效并切换到独立配置；密钥去除首尾空格，服务切换不串用密钥。
      * @param {string} field 配置字段。
      * @param {string} value 新值。
      */
     editReviewConfig(field, value) {
-      this.reviewSaveMessage = '';
+      if (field === 'apiKey') value = value.trim();
       if (field === 'provider') {
         const source = this[value];
         this.reviewCustomConfig = {provider: value, apiKey: source?.apiKey || '', model: source?.model || '', reasoningEffort: ''};
@@ -327,7 +385,6 @@ const comparatorReviewer = {
     /** 恢复校对配置对翻译配置的持续跟随。 */
     resetReviewConfig() {
       this.reviewCustomConfig = null;
-      this.reviewSaveMessage = '';
       this.reviewModelDismissedSource = '';
       void this.loadReviewModels();
     },
@@ -356,7 +413,6 @@ const comparatorReviewer = {
      */
     async loadReviewModels(force = false) {
       clearTimeout(this.reviewModelTimer);
-      this.reviewSaveMessage = '';
       const requestId = ++this.reviewModelRequestId;
       const config = {...this.reviewConfig};
       if (!this.reviewEnabled || !config.provider || !config.apiKey.trim()) return false;
@@ -369,18 +425,6 @@ const comparatorReviewer = {
         this.reviewCustomConfig = {...this.reviewCustomConfig, model: catalog.options[0].id, reasoningEffort: ''};
       }
       return catalog.status === 'ready';
-    },
-    /** 校验并在当前页面保存校对配置，沿用共享 API 错误提示并保留跟随状态。 */
-    saveReviewKeys() {
-      if (this.reviewApiStatus.blocked) { this.reviewSaveMessage = ''; return; }
-      const {provider, apiKey, model} = this.reviewConfig;
-      const name = provider === 'openai' ? 'OpenAI' : 'DeepSeek';
-      this.reviewSaveMessageType = 'error';
-      if (!provider || !apiKey.trim()) { this.reviewSaveMessage = '请填写校对 API 密钥。'; return; }
-      if (!model.trim()) { this.reviewSaveMessage = `请选择 ${name} 模型。`; return; }
-      if (this.reviewCustomConfig) this.reviewCustomConfig = {...this.reviewCustomConfig, apiKey: apiKey.trim(), model: model.trim()};
-      this.reviewSaveMessage = `${name} 校对 API 配置已保存。`;
-      this.reviewSaveMessageType = 'success';
     },
     /**
      * 排除明确标注的代码、模板、URL 和命令选项，供本地词组筛选使用。
@@ -465,6 +509,33 @@ const comparatorReviewer = {
       return reasons;
     },
     /**
+     * 将本地匹配按固定词汇、保留词汇、场景规则和重译疑点分组，场景译法读取项目词表。
+     * @param {Object} record 含本地规则、候选原因及当前译文的记录。
+     * @return {Array<Object>} 类型标题和对应的词汇条目。
+     */
+    getReviewMatchDetails(record) {
+      const groups = new Map();
+      for (const rule of record.rules) {
+        const keep = rule.id.startsWith('keep:');
+        const fixed = keep ? [] : this.fixedTranslations.filter(entry => entry.term.replace(/\s*\(.*\)$/, '') === rule.term);
+        const contextual = fixed.some(entry => /\(.*\)$/.test(entry.term));
+        const type = keep ? '保留词汇' : fixed.length && !contextual ? '固定翻译词汇' : '场景规则';
+        if (!groups.has(type)) groups.set(type, {type, entries: []});
+        const entries = contextual ? [{id: 'context:' + rule.term, text: rule.term + '（多义词）\n' +
+          fixed.map(entry => (entry.term.match(/\((.*)\)$/)?.[1] || '通用场景') + '：' + entry.translation).join('\n')}] :
+          fixed.length ? fixed.map(entry => ({id: 'term:' + entry.term,
+          text: entry.term.replace(/\s*\(/g, '（').replace(/\)/g, '）') + '：' + entry.translation})) :
+          [{id: rule.id, text: keep ? rule.term : rule.instruction}];
+        for (const entry of entries) {
+          if (!groups.get(type).entries.some(existing => existing.id === entry.id)) groups.get(type).entries.push(entry);
+        }
+      }
+      if (record.reasons.some(reason => !record.rules.some(rule => rule.instruction === reason))) {
+        groups.set('重译疑点', {type: '重译疑点', entries: [{id: 'retranslation', text: '英文改动较少，译文改动较多'}]});
+      }
+      return ['固定翻译词汇', '保留词汇', '场景规则', '重译疑点'].filter(type => groups.has(type)).map(type => groups.get(type));
+    },
+    /**
      * 将内容、上下文、规则及校对模型组合为缓存标识，不包含密钥。
      * @param {Object} record 校对记录。
      * @return {string} 缓存标识。
@@ -514,7 +585,7 @@ const comparatorReviewer = {
       this.isReviewing = true;
       this.reviewStopRequested = false;
       this.reviewMessage = '';
-      let failed = false, completed = 0;
+      let failed = false, completed = 0, failedItems = 0;
       try {
         for (const batch of plan.batches) {
           if (!this.hasTranslatedJson) this.reviewStopRequested = true;
@@ -527,6 +598,11 @@ const comparatorReviewer = {
           try {
             const results = await this.requestReview(batch.map(item => item.record), config);
             batch.forEach((item, index) => {
+              if (results[index].reviewError) {
+                this.reviewErrors.set(item.fingerprint, results[index].reviewError);
+                failedItems++;
+                return;
+              }
               this.reviewCache.set(item.fingerprint, results[index]);
               this.reviewErrors.delete(item.fingerprint);
             });
@@ -543,23 +619,25 @@ const comparatorReviewer = {
         }
         if (!failed) this.reviewMessage = this.reviewStopRequested
             ? '已停止后续请求；保留仍适用于当前内容的已完成结果，已发请求可能计费。'
+            : failedItems ? `本次校对结束；${failedItems} 项未取得有效意见，可重新校对失败项。有效意见已保留。`
             : '本次校对结束；结果仅适用于已校对条目，不代表全文通过。';
       } finally {
         this.isReviewing = false;
       }
     },
     /**
-     * 使用独立凭据请求结构化建议，保持翻译服务及其配置不变。
+     * 使用短 ID 和 JSON 对象协议请求建议，将逐项验证结果映射回原始条目，不自动重试模型内容。
      * @param {Array<Object>} records 本批上下文。
      * @param {Object} config 本次校对的配置快照。
-     * @return {Promise<Array<Object>>} 经结构验证的校对结论。
+     * @return {Promise<Array<Object>>} 经验证的结论或对应条目的失败原因。
      */
     async requestReview(records, config) {
+      const wireRecords = records.map((record, index) => ({...record, id: 'r' + index}));
       const data = {
         model: config.model.trim(),
         messages: [
           {role: 'system', content: REVIEW_POLICY + '\n通用规则 ID：meaning（准确完整）、minimal-change（最小必要修改）、official-evidence（官方依据不足，仅用于 uncertain）、source-faithfulness（忠实原文）、structure（占位符和控制字符）；各项 rules 中还提供适用词表规则。出处只用于已有规则的依据，不表示你已访问网页。'},
-          {role: 'user', content: JSON.stringify(records)}
+          {role: 'user', content: JSON.stringify(wireRecords)}
         ]
       };
       const reasoning = config.provider === 'openai' ? this.isOpenAIReasoningModel(config.model) : this.isDeepSeekReasoningModel(config.model);
@@ -567,47 +645,83 @@ const comparatorReviewer = {
         if (config.reasoningEffort) data.reasoning_effort = config.reasoningEffort;
       } else data.temperature = 0;
       const url = config.provider === 'openai' ? 'https://api.openai.com/v1/chat/completions' : 'https://api.deepseek.com/chat/completions';
-      const response = await axios.post(url, data, {headers: {Authorization: `Bearer ${config.apiKey.trim()}`, 'Content-Type': 'application/json'}, timeout: 90000});
-      return this.validateReviewResponse(response.data?.choices?.[0]?.message?.content, records);
+      const response = await this.postTranslationJson(url, data, config.apiKey.trim(), 90000);
+      const choice = response.data?.choices?.[0];
+      if (choice?.message?.refusal || choice?.finish_reason === 'content_filter') {
+        throw this.reviewValidationError('服务拒绝了校对请求。');
+      }
+      if (choice?.finish_reason && choice.finish_reason !== 'stop') {
+        throw this.reviewValidationError('响应未完整结束（' + choice.finish_reason + '）。');
+      }
+      return this.validateReviewResponse(choice?.message?.content, wireRecords, true)
+        .map((result, index) => ({...result, id: records[index].id}));
     },
     /**
-     * 核对响应条目、规则及引用片段，拒绝缺项、重复或编造引用，并检查可采纳译文的结构。
+     * 创建不包含凭据或原始响应正文的校对校验错误。
+     * @param {string} message 具体校验失败原因。
+     * @return {Error} 可在界面说明的校验错误。
+     */
+    reviewValidationError(message) {
+      const error = new Error('校对响应不符合要求：' + message);
+      error.reviewValidation = true;
+      return error;
+    },
+    /**
+     * 按 ID 核对规则及逐字引用，隔离缺项、重复和无效结论，并检查可采纳译文的结构。
      * @param {string} content 模型响应。
      * @param {Array<Object>} records 请求条目。
-     * @return {Array<Object>} 按请求顺序排列的建议。
+     * @param {boolean} allowPartial 是否保留有效条目并对失败项返回原因。
+     * @return {Array<Object>} 按请求顺序排列的建议或失败原因。
      */
-    validateReviewResponse(content, records) {
+    validateReviewResponse(content, records, allowPartial = false) {
+      let parsed;
       try {
-        const results = JSON.parse(content);
-        if (!Array.isArray(results) || results.length !== records.length) throw new Error();
-        const byId = new Map(results.map(result => [result?.id, result]));
-        if (byId.size !== records.length) throw new Error();
-        return records.map(record => {
-          const result = byId.get(record.id);
-          if (!result || !['pass', 'issue', 'uncertain'].includes(result.status)) throw new Error();
+        if (typeof content !== 'string' || !content.trim()) throw new Error();
+        const fenced = content.trim().match(/^```(?:json)?\s*([\s\S]*?)\s*```$/i);
+        parsed = JSON.parse(fenced ? fenced[1] : content);
+      } catch {
+        throw this.reviewValidationError('返回内容不是完整 JSON。');
+      }
+      const results = Array.isArray(parsed) ? parsed : parsed?.reviews;
+      if (!Array.isArray(results)) throw this.reviewValidationError('缺少 reviews 数组。');
+      const expected = new Set(records.map(record => record.id));
+      const byId = new Map(), duplicates = new Set();
+      for (const result of results) {
+        if (!result || !expected.has(result.id)) throw this.reviewValidationError('返回了未知的条目 ID。');
+        if (byId.has(result.id)) duplicates.add(result.id);
+        byId.set(result.id, result);
+      }
+      return records.map(record => {
+        try {
+          if (duplicates.has(record.id)) throw this.reviewValidationError('该条目 ID 重复返回。');
+          const original = byId.get(record.id);
+          if (!original) throw this.reviewValidationError('响应缺少该条目的结果。');
+          const result = {...original};
+          if (!['pass', 'issue', 'uncertain'].includes(result.status)) throw this.reviewValidationError('status 必须为 pass、issue 或 uncertain。');
+          if (result.status === 'pass') return {id: record.id, status: 'pass', reason: '', suggestion: ''};
           for (const field of ['ruleId', 'sourceQuote', 'translationQuote', 'reason', 'suggestion']) {
-            if (typeof result[field] !== 'string') throw new Error();
+            if (result.status === 'uncertain' && result[field] == null && field !== 'reason') result[field] = '';
+            if (typeof result[field] !== 'string') throw this.reviewValidationError(field + ' 字段不是文本。');
           }
-          if ((result.sourceQuote && !record.newEnglish.includes(result.sourceQuote)) ||
-              (result.translationQuote && !record.translation.includes(result.translationQuote))) throw new Error();
+          if (result.sourceQuote && !record.newEnglish.includes(result.sourceQuote)) throw this.reviewValidationError('sourceQuote 不是该条英文的逐字引用。');
+          if (result.translationQuote && !record.translation.includes(result.translationQuote)) throw this.reviewValidationError('translationQuote 不是当前译文的逐字引用。');
           if (result.status === 'issue') {
             const allowed = ['meaning', 'minimal-change', 'source-faithfulness', 'structure', ...record.rules.map(rule => rule.id)];
-            if (!allowed.includes(result.ruleId) || !result.reason.trim() || !result.suggestion.trim() ||
-                !result.sourceQuote.trim() || !record.newEnglish.includes(result.sourceQuote) ||
-                !result.translationQuote.trim() || !record.translation.includes(result.translationQuote)) throw new Error();
+            if (!allowed.includes(result.ruleId)) throw this.reviewValidationError('ruleId 未对应本条允许的规则。');
+            for (const field of ['reason', 'suggestion', 'sourceQuote', 'translationQuote']) {
+              if (!result[field].trim()) throw this.reviewValidationError('issue 结果缺少 ' + field + '。');
+            }
           }
-          if (result.status === 'uncertain' && !result.reason.trim()) throw new Error();
-          if (result.replacement != null && typeof result.replacement !== 'string') throw new Error();
+          if (result.status === 'uncertain' && !result.reason.trim()) throw this.reviewValidationError('uncertain 结果缺少原因。');
+          if (result.replacement != null && typeof result.replacement !== 'string') throw this.reviewValidationError('replacement 必须为完整译文文本或 null。');
           const replacement = result.status === 'issue' && result.replacement?.trim() ? result.replacement : null;
           const replacementError = replacement === null ? '' : this.getTranslationBatchError([replacement], [{...record, newValue: record.newEnglish}]);
-          return result.status === 'pass' ? {id: record.id, status: 'pass', reason: '', suggestion: ''}
-            : {...result, replacement: replacementError ? null : replacement, replacementError: replacementError || ''};
-        });
-      } catch {
-        const error = new Error('校对响应格式、条目或引用不符合要求，未自动重试。');
-        error.reviewValidation = true;
-        throw error;
-      }
+          return {...result, replacement: replacementError ? null : replacement, replacementError: replacementError || ''};
+        } catch (error) {
+          if (!allowPartial || !error.reviewValidation) throw error;
+          return {id: record.id, reviewError: error.message};
+        }
+      });
     }
   }
 };

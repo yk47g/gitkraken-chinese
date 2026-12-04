@@ -1,0 +1,5 @@
+<!-- 比较器图标：双向箭头表示版本之间的对比。 -->
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 40 40">
+  <rect width="40" height="40" rx="11" fill="#20332e"/>
+  <path d="M9 13h22m-6-6 6 6-6 6M31 27H9m6-6-6 6 6 6" fill="none" stroke="#b5e8ce" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/>
+</svg>

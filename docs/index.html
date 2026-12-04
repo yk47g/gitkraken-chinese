@@ -5,7 +5,7 @@
 <html lang="zh-CN">
 
 <head>
-  <title>自动翻译脚本</title>
+  <title>GitKraken 中文翻译器 · Comparator</title>
 
   <!-- ==== 元数据 ==== -->
   <meta charset="UTF-8">
@@ -26,25 +26,88 @@
           crossorigin="anonymous"></script>
 
   <!-- ==== 其他库 ==== -->
-  <link rel="icon" type="image/x-icon"
-        href="https://upload.wikimedia.org/wikipedia/commons/d/db/Google_Translate_Icon.png?20160129085523">
+  <link rel="icon" type="image/svg+xml" href="./assets/favicon.svg">
 
   <!-- ==== 样式 ==== -->
   <link rel="stylesheet" href="./assets/css/comparator.css">
 </head>
 
 <body>
+  <a class="skip-link" href="#workspace">跳转到工作区</a>
   <header class="header">
-    <a class="header-anchor" href="https://github.com/yk47g/gitkraken-chinese"
-       target="_blank" rel="noopener noreferrer">
-      <img class="header-anchor-logo" src="https://github.githubassets.com/assets/GitHub-Mark-ea2971cee799.png"
-           alt="关于我们的 GitHub 项目">
-    </a>
+    <a class="brand" href="#"><img class="brand-mark" src="./assets/favicon.svg" width="40" height="40" alt=""><h1>GitKraken <strong>中文翻译器</strong></h1></a>
+    <nav aria-label="页面导航">
+      <a href="#sources">导入文件</a>
+      <a href="#configuration">API 配置</a>
+      <a href="#introduction">使用说明</a>
+      <a class="repository-link" href="https://github.com/yk47g/gitkraken-chinese" target="_blank" rel="noopener noreferrer">
+        <svg xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true" focusable="false"><path d="M6.766 11.328c-2.063-.25-3.516-1.734-3.516-3.656 0-.781.281-1.625.75-2.188-.203-.515-.172-1.609.063-2.062.625-.078 1.468.25 1.968.703.594-.187 1.219-.281 1.985-.281.765 0 1.39.094 1.953.265.484-.437 1.344-.765 1.969-.687.218.422.25 1.515.046 2.047.5.593.766 1.39.766 2.203 0 1.922-1.453 3.375-3.547 3.64.531.344.89 1.094.89 1.954v1.625c0 .468.391.734.86.547C13.781 14.359 16 11.53 16 8.03 16 3.61 12.406 0 7.984 0 3.563 0 0 3.61 0 8.031a7.88 7.88 0 0 0 5.172 7.422c.422.156.828-.125.828-.547v-1.25c-.219.094-.5.156-.75.156-1.031 0-1.64-.562-2.078-1.609-.172-.422-.36-.672-.719-.719-.187-.015-.25-.093-.25-.187 0-.188.313-.328.625-.328.453 0 .844.281 1.25.86.313.452.64.655 1.031.655s.641-.14 1-.5c.266-.265.47-.5.657-.656"/></svg>GitHub
+      </a>
+    </nav>
   </header>
-  <div id="app">
-    <form @submit.prevent="saveKeys">
+  <main id="app" v-cloak>
+    <section id="sources" class="panel source-panel" aria-labelledby="source-title">
+      <div class="step-card" :class="{'is-collapsed': collapsedSections.sources}" @click="toggleSection('sources')">
+        <h2 id="source-title"><button type="button" class="step-toggle" :aria-expanded="!collapsedSections.sources" aria-controls="sources-body" @click.stop="toggleSection('sources')"><span class="step-number">1</span> 导入语言文件</button></h2>
+        <span class="section-note">对比需新旧英文文件；翻译还需旧版译文。</span>
+        <svg class="step-chevron" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><path d="m5 7 5 5 5-5"/></svg>
+      </div>
+      <div id="sources-body" class="step-body" :class="{'is-collapsed': collapsedSections.sources}" :inert="collapsedSections.sources" :aria-hidden="collapsedSections.sources"><div class="step-content">
+      <div class="upload-grid">
+        <!-- 上传旧版英文文件 -->
+        <div class="console-inputs" :class="{'is-dragging': fileDragDepth.oldEN > 0}"
+             @dragenter.prevent="handleFileDrag('oldEN', $event)"
+             @dragover.prevent="handleFileDrag('oldEN', $event)"
+             @dragleave.prevent="handleFileDrag('oldEN', $event)"
+             @drop.prevent="handleFileDrag('oldEN', $event)">
+          <label for="oldEnFile"><span class="upload-file-icon" aria-hidden="true">{ }</span><strong>旧版英文</strong></label>
+          <input type="file" id="oldEnFile" accept=".json,application/json" @change="loadFile('oldEN')">
+          <span v-if="menuStringsOldEn.length" class="upload-status loaded"><svg class="entry-list-icon" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" aria-hidden="true"><path d="M7 5h10M7 10h10M7 15h10M3 5h.01M3 10h.01M3 15h.01"/></svg>{{ menuStringsOldEn.length }}个条目</span>
+          <span v-if="showOldEnError" class="error-message">
+            需要上传旧版英文文件。
+          </span>
+        </div>
+
+        <!-- 上传新版英文文件 -->
+        <div class="console-inputs" :class="{'is-dragging': fileDragDepth.newEn > 0}"
+             @dragenter.prevent="handleFileDrag('newEn', $event)"
+             @dragover.prevent="handleFileDrag('newEn', $event)"
+             @dragleave.prevent="handleFileDrag('newEn', $event)"
+             @drop.prevent="handleFileDrag('newEn', $event)">
+          <label for="newEnFile"><span class="upload-file-icon" aria-hidden="true">{ }</span><strong>新版英文</strong></label>
+          <input type="file" id="newEnFile" accept=".json,application/json" @change="loadFile('newEn')">
+          <span v-if="menuStringsNewEn.length" class="upload-status loaded"><svg class="entry-list-icon" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" aria-hidden="true"><path d="M7 5h10M7 10h10M7 15h10M3 5h.01M3 10h.01M3 15h.01"/></svg>{{ menuStringsNewEn.length }}个条目</span>
+          <span v-if="showNewEnError" class="error-message">
+            需要上传新版英文文件。
+          </span>
+        </div>
+
+        <!-- 上传旧版中文文件 -->
+        <div class="console-inputs" :class="{'is-dragging': fileDragDepth.oldZh > 0}"
+             @dragenter.prevent="handleFileDrag('oldZh', $event)"
+             @dragover.prevent="handleFileDrag('oldZh', $event)"
+             @dragleave.prevent="handleFileDrag('oldZh', $event)"
+             @drop.prevent="handleFileDrag('oldZh', $event)">
+          <label for="oldZhFile"><span class="upload-file-icon" aria-hidden="true">{ }</span><strong>旧版译文</strong></label>
+          <input type="file" id="oldZhFile" accept=".json,application/json" @change="loadFile('oldZh')">
+          <span v-if="menuStringsOldZh.length" class="upload-status loaded"><svg class="entry-list-icon" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" aria-hidden="true"><path d="M7 5h10M7 10h10M7 15h10M3 5h.01M3 10h.01M3 15h.01"/></svg>{{ menuStringsOldZh.length }}个条目</span>
+          <span v-if="showOldZhError" class="error-message">
+            需要上传旧版翻译文件。
+          </span>
+        </div>
+
+      </div>
+      </div></div>
+    </section>
+    <form id="configuration" class="panel config-panel" @submit.prevent>
+      <div class="step-card" :class="{'is-collapsed': collapsedSections.configuration}" @click="toggleSection('configuration')">
+        <h2 id="config-title"><button type="button" class="step-toggle" :aria-expanded="!collapsedSections.configuration" aria-controls="configuration-body" @click.stop="toggleSection('configuration')"><span class="step-number">2</span> 配置翻译服务</button></h2>
+        <span class="section-note">无 API 也可对比与导出</span>
+        <svg class="step-chevron" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><path d="m5 7 5 5 5-5"/></svg>
+      </div>
+      <div id="configuration-body" class="step-body" :class="{'is-collapsed': collapsedSections.configuration}" :inert="collapsedSections.configuration" :aria-hidden="collapsedSections.configuration"><div class="step-content">
       <fieldset class="APIConfig">
-        <legend>API 配置</legend>
+        <legend class="sr-only">API 配置</legend>
 
         <div class="api-columns">
         <fieldset class="translation-config">
@@ -69,7 +132,7 @@
         <div v-if="selectedApi === 'openai'">
           <div class="input-group">
             <label for="openaiApiKey">OpenAI API 密钥：</label>
-            <input type="password" id="openaiApiKey" v-model="openai.apiKey"
+            <input type="password" id="openaiApiKey" v-model.trim="openai.apiKey"
                    placeholder="sk-" class="selectForm" autocomplete="off" spellcheck="false"
                    @input="scheduleModelLoad('openai')" @blur="loadModelsImmediately('openai')">
             <a class="field-link" href="https://platform.openai.com/api-keys" target="_blank"
@@ -113,7 +176,7 @@
           <div class="input-group">
             <label for="deepseekApiKey">DeepSeek API 密钥：</label>
             <input type="password" id="deepseekApiKey"
-                   v-model="deepseek.apiKey" placeholder="sk-" class="selectForm"
+                   v-model.trim="deepseek.apiKey" placeholder="sk-" class="selectForm"
                    autocomplete="off" spellcheck="false"
                    @input="scheduleModelLoad('deepseek')" @blur="loadModelsImmediately('deepseek')">
             <a class="field-link" href="https://platform.deepseek.com/api_keys" target="_blank"
@@ -157,25 +220,17 @@
         <div v-if="selectedApi === 'youdao'">
           <div class="input-group">
             <label for="appKey">有道 AppKey：</label>
-            <input type="text" id="appKey" v-model="youdao.appKey" placeholder="应用 ID"
+            <input type="text" id="appKey" v-model.trim="youdao.appKey" placeholder="应用 ID"
                    class="selectForm" autocomplete="off" spellcheck="false">
           </div>
           <div class="input-group">
             <label for="appSecret">有道 AppSecret：</label>
             <input type="password" id="appSecret"
-                   v-model="youdao.appSecret" placeholder="应用密钥" class="selectForm"
+                   v-model.trim="youdao.appSecret" placeholder="应用密钥" class="selectForm"
                    autocomplete="off" spellcheck="false">
           </div>
         </div>
 
-        <transition name="step-drawer">
-          <div class="input-group" v-if="shouldShowSaveButton()">
-            <button type="submit" :disabled="translationApiStatus.blocked">保存</button>
-            <span v-if="saveMessage" :class="['save-message', saveMessageType]">
-              {{ saveMessage }}
-            </span>
-          </div>
-        </transition>
         </fieldset>
 
         <fieldset class="review-config">
@@ -206,8 +261,7 @@
               <label for="reviewApiKey">校对 API 密钥：</label>
               <input id="reviewApiKey" type="password" class="selectForm" placeholder="sk-" :value="reviewConfig.apiKey"
                      :disabled="!reviewConfig.provider" autocomplete="off" spellcheck="false"
-                     @input="editReviewConfig('apiKey', $event.target.value)" @blur="loadReviewModels(true)"
-                     @keydown.enter.prevent="saveReviewKeys">
+                     @input="editReviewConfig('apiKey', $event.target.value)" @blur="loadReviewModels(true)">
               <a v-if="reviewConfig.provider" class="field-link"
                  :href="reviewConfig.provider === 'openai' ? 'https://platform.openai.com/api-keys' : 'https://platform.deepseek.com/api_keys'"
                  target="_blank" rel="noopener noreferrer">申请密钥</a>
@@ -256,12 +310,6 @@
               </select>
             </div>
             </transition>
-            <transition name="step-drawer">
-              <div v-if="reviewHasKey && reviewModelsCompleted" class="input-group">
-                <button type="button" @click="saveReviewKeys" :disabled="reviewApiStatus.blocked">保存</button>
-                <span v-if="reviewSaveMessage" class="save-message" :class="reviewSaveMessageType">{{ reviewSaveMessage }}</span>
-              </div>
-            </transition>
           </fieldset>
           <transition name="step-drawer">
           <div v-if="reviewReady || isReviewing" class="review-drawer">
@@ -279,70 +327,77 @@
           </div>
           </div>
           </transition>
-          <p v-if="reviewMessage" class="status-message" role="status" aria-live="polite">{{ reviewMessage }}</p>
+          <p v-if="reviewMessage" class="status-message review-config-status" :class="{error: reviewErrors.size > 0}" role="status" aria-live="polite">{{ reviewMessage }}</p>
         </div>
         </transition>
         </fieldset>
         </div>
       </fieldset>
+      </div></div>
     </form>
 
-    <div class="operation">
-      <fieldset id="console">
-        <legend>控制台</legend>
-        <div class="console-btns">
-          <button type="button" :disabled="!canCompare()"
-                  :title="!canCompare() ? '请先至少上传新旧英文文件' : ''"
-                  @click="compare">对比
-          </button>
-          <button type="button" :disabled="!isApiConfigured() || isTranslating || isReviewing"
-                  :title="isTranslating ? '正在翻译，请稍候' : (isReviewing ? '正在校对，请稍候' : (translationApiStatus.message || (!isApiConfigured() ? '请先配置翻译 API' : '')))"
-                  @click="autoTranslate">
-            {{ isTranslating ? '翻译中……' : (isReviewing ? '校对中……' : (reviewEnabled ? '自动翻译并校对' : '自动翻译')) }}
-          </button>
+    <section id="workspace" class="panel workspace" aria-labelledby="workspace-title">
+      <div class="step-card" :class="{'is-collapsed': collapsedSections.workspace}" @click="toggleSection('workspace')">
+        <h2 id="workspace-title"><button type="button" class="step-toggle" :aria-expanded="!collapsedSections.workspace" aria-controls="workspace-body" @click.stop="toggleSection('workspace')"><span class="step-number">3</span> 对比与翻译</button></h2>
+        <div v-if="isComparing || isTranslating" class="nyan-progress" :class="{'is-indeterminate': isComparing}"
+             role="progressbar" :aria-label="isComparing ? '正在对比' : '正在翻译'"
+             :aria-valuemin="isTranslating ? 0 : undefined" :aria-valuemax="isTranslating ? translationTotal : undefined"
+             :aria-valuenow="isTranslating ? translationCompleted : undefined"
+             :style="{'--progress': translationTotal ? (translationCompleted / translationTotal * 100) + '%' : '0%'}">
+          <span class="nyan-track" aria-hidden="true">
+            <span class="nyan-fill">
+              <span class="nyan-trail"></span>
+              <img class="nyan-cat" src="assets/images/nyan-cat.png" alt="" width="48" height="48" draggable="false">
+            </span>
+          </span>
+          <span class="nyan-caption">{{ isComparing ? '正在对比' : translationCompleted + ' / ' + translationTotal }}</span>
         </div>
-
-        <!-- API 错误信息  -->
-        <div v-if="errorMsg" class="error-message">
+        <div class="workspace-header-meta">
+          <span class="section-note" role="status">{{ isComparing ? '正在对比' : isTranslating ? '正在生成译文' : isReviewing ? '正在校对译文' : hasGeneratedContent() ? '输出已就绪，可编辑或导出' : '等待对比' }}</span>
+          <div v-show="!collapsedSections.workspace" class="console-btns workspace-actions" role="group" aria-label="对比与翻译操作" @click.stop>
+            <button class="button-primary" type="button" :disabled="!canCompare() || isComparing || isTranslating || isReviewing"
+                    :title="!canCompare() ? '请先至少上传新旧英文文件' : ''"
+                    @click="runComparison">对比</button>
+            <button class="button-translate" type="button" :disabled="!isApiConfigured() || isComparing || isTranslating || isReviewing"
+                    :title="isTranslating ? '正在翻译，请稍候' : (isReviewing ? '正在校对，请稍候' : (translationApiStatus.message || (!isApiConfigured() ? '请先配置翻译 API' : '')))"
+                    @click="autoTranslate">
+              {{ isTranslating ? '翻译中……' : (isReviewing ? '校对中……' : (reviewEnabled ? '翻译并校对' : '翻译')) }}
+            </button>
+          </div>
+        </div>
+        <svg class="step-chevron" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><path d="m5 7 5 5 5-5"/></svg>
+      </div>
+      <div id="workspace-body" class="step-body" :class="{'is-collapsed': collapsedSections.workspace}" :inert="collapsedSections.workspace" :aria-hidden="collapsedSections.workspace"><div class="step-content">
+      <div v-if="errorMsg || translationMessage" class="workspace-messages">
+        <div v-if="errorMsg" class="error-message" role="alert">
           {{ errorMsg }}
         </div>
-        <div v-if="translationMessage" class="status-message" :class="translationMessageType">
+        <div v-if="translationMessage" role="status" class="status-message" :class="translationMessageType">
           {{ translationMessage }}
         </div>
-
-        <!-- 上传旧版英文文件 -->
-        <div class="console-inputs">
-          <label for="oldEnFile">上传旧版英文文件：</label>
-          <input type="file" id="oldEnFile" accept=".json,application/json" @change="loadFile('oldEN')">
-          <span v-if="showOldEnError" class="error-message">
-            需要上传旧版英文文件。
-          </span>
+      </div>
+      <div class="operation">
+      <Teleport to="body" :disabled="!isJsonFullscreen">
+      <fieldset id="console" :class="{'is-fullscreen': isJsonFullscreen}" :role="isJsonFullscreen ? 'dialog' : undefined" :aria-modal="isJsonFullscreen ? 'true' : undefined" aria-labelledby="json-editor-title" @keydown.capture="handleEditorKeydown">
+        <div class="editor-heading json-heading">
+          <h3 id="json-editor-title">JSON 编辑器</h3>
+          <div class="editor-tabs" role="group" aria-label="选择 JSON 文档">
+            <button type="button" :class="{active: editorDocument === 'output'}" :aria-pressed="editorDocument === 'output'" @click="editorDocument = 'output'">输出 JSON</button>
+            <button v-if="oldEnglishRawText" type="button" :class="{active: editorDocument === 'oldEN'}" :aria-pressed="editorDocument === 'oldEN'" @click="editorDocument = 'oldEN'">旧版英文</button>
+          </div>
+          <div class="editor-tools"><span v-if="editorDocument === 'oldEN'" class="editor-readonly">只读</span>
+            <button ref="fullscreenToggle" type="button" class="editor-fullscreen" :aria-label="isJsonFullscreen ? '退出 JSON 全屏' : '全屏显示 JSON'" :title="isJsonFullscreen ? '退出全屏（Esc）' : '全屏显示 JSON'" :aria-pressed="isJsonFullscreen" @click="toggleJsonFullscreen">
+              <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path v-if="!isJsonFullscreen" d="M7 3H3v4M13 3h4v4M17 13v4h-4M7 17H3v-4"/><path v-else d="M3 7h4V3M13 3v4h4M17 13h-4v4M7 17v-4H3"/></svg>
+            </button>
+          </div>
         </div>
-
-        <!-- 上传新版英文文件 -->
-        <div class="console-inputs">
-          <label for="newEnFile">上传新版英文文件：</label>
-          <input type="file" id="newEnFile" accept=".json,application/json" @change="loadFile('newEn')">
-          <span v-if="showNewEnError" class="error-message">
-            需要上传新版英文文件。
-          </span>
-        </div>
-
-        <!-- 上传旧版中文文件 -->
-        <div class="console-inputs">
-          <label for="oldZhFile">上传旧版翻译文件：</label>
-          <input type="file" id="oldZhFile" accept=".json,application/json" @change="loadFile('oldZh')">
-          <span v-if="showOldZhError" class="error-message">
-            需要上传旧版翻译文件。
-          </span>
-        </div>
-
         <div id="console-textarea">
-          <label for="textJson" hidden="hidden">JSON 输出</label>
-          <textarea id="textJson" v-model="generatedContent"></textarea>
+          <div id="jsonEditor" ref="jsonEditor" v-show="jsonEditorReady"></div>
+          <label for="textJson" hidden="hidden">{{ editorDocument === 'oldEN' ? '旧版英文 JSON（只读）' : 'JSON 输出' }}</label>
+          <textarea id="textJson" ref="jsonFallback" v-show="!jsonEditorReady" :value="editorContent" :readonly="editorDocument === 'oldEN'" @input="generatedContent = $event.target.value" spellcheck="false" wrap="off" placeholder="对比或翻译后的 JSON"></textarea>
         </div>
 
-        <div class="console-btns">
+        <div class="console-btns" v-if="editorDocument === 'output'">
           <button type="button" :disabled="!hasGeneratedContent()"
                   :title="!hasGeneratedContent() ? '暂无可导出的内容' : ''"
                   @click="exportJson">导出 JSON 文件
@@ -352,70 +407,116 @@
                   @click="copyToClipboard">复制到剪切板
           </button>
         </div>
-        <details v-if="reviewEnabled && hasTranslatedJson && reviewPlan.items.length" class="review-results" open>
-          <summary>校对建议：{{ reviewPlan.items.filter(item => !item.handled && item.result?.status === 'issue').length }} 项建议检查，{{ reviewPlan.items.filter(item => !item.handled && item.result?.status === 'uncertain').length }} 项待人工确认，{{ reviewPlan.items.filter(item => item.handled).length }} 项已处理</summary>
-          <div class="input-group">
-            <label for="reviewFilter">显示条目：</label>
-            <select id="reviewFilter" class="selectForm" v-model="reviewFilter">
-              <option value="attention">待处理</option><option value="handled">已处理</option><option value="all">全部</option>
-            </select>
-          </div>
-          <p v-if="reviewEditMessage" class="error-message" role="status">{{ reviewEditMessage }}</p>
-          <p v-if="!reviewEditorItems.length">当前没有符合条件的条目。</p>
-          <div class="review-table-wrapper">
-            <table class="review-table">
-              <thead><tr><th>条目</th><th>当前内容</th><th>校对结论与建议</th></tr></thead>
-              <tbody>
-                <tr v-for="item in reviewEditorItems" :key="item.fingerprint">
-                  <td><span :class="{'diff-green': item.record.changeType === 'added', 'diff-blue': item.record.changeType === 'changed'}">{{ item.record.key }}<template v-if="item.record.changeType === 'changed'">（{{ item.record.oldEnglish }} => {{ item.record.newEnglish }}）</template></span>
-                    <details v-if="item.record.reasons.length"><summary>候选原因</summary><p v-for="reason in item.record.reasons" :key="reason">{{ reason }}</p></details>
-                  </td>
-                  <td>
-                    <p>英文：{{ item.record.newEnglish }}</p>
-                    <label :for="'review-draft-' + item.record.id">当前译文：</label>
-                    <textarea :id="'review-draft-' + item.record.id" class="review-translation" :value="getReviewDraft(item)"
-                              :disabled="isReviewing || isTranslating" @input="setReviewDraft(item, $event.target.value)"></textarea>
-                    <div class="review-actions">
-                      <button type="button" :disabled="isReviewing || isTranslating || getReviewDraft(item) === item.record.translation"
-                              @click="applyReviewEdit(item, 'edited')">保存修改</button>
-                      <button v-if="getReviewDraft(item) !== item.record.translation" type="button"
-                              @click="setReviewDraft(item, item.record.translation)">放弃编辑</button>
-                    </div>
-                  </td>
-                  <td>
-                    <p v-if="item.decision"><strong>{{ {accepted: '已采纳建议', edited: '已保存修改', kept: '已保留原译'}[item.decision.action] }}</strong><span v-if="!item.result">，待重新校对</span></p>
-                    <template v-for="result in [item.result || item.decision?.result]">
-                    <template v-if="result">
-                      <strong>{{ {pass: '未发现问题', issue: '建议检查', uncertain: '待人工确认'}[result.status] }}{{ !item.result ? '（修改前）' : '' }}</strong>
-                      <p v-if="result.reason">{{ result.reason }}</p>
-                      <p v-if="result.suggestion">建议：{{ result.suggestion }}</p>
-                      <template v-if="result.replacement"><p>建议译文：</p><pre class="review-replacement">{{ result.replacement }}</pre></template>
-                      <p v-if="result.replacementError" class="error-message">建议译文结构不符，请手动编辑。</p>
-                    </template>
-                    <span v-else>{{ item.error || '尚未校对 / 内容或配置已变化' }}</span>
-                    </template>
-                    <div class="review-actions">
-                      <button v-if="item.result?.status === 'issue' && item.result.replacement && !item.handled" type="button"
-                              :disabled="isReviewing || isTranslating" @click="applyReviewEdit(item, 'accepted')">采纳建议</button>
-                      <button v-if="item.result && !item.handled" type="button" :disabled="isReviewing || isTranslating"
-                              @click="keepReviewTranslation(item)">保留原译</button>
-                      <button v-if="item.decision" type="button" :disabled="isReviewing || isTranslating"
-                              @click="undoReviewEdit(item)">撤销处理</button>
-                    </div>
-                  </td>
-                </tr>
-              </tbody>
-            </table>
-          </div>
-        </details>
-      </fieldset>
+        <div v-else class="console-btns"><button type="button" @click="editorDocument = 'output'">返回输出 JSON</button></div>
 
-      <fieldset id="introduction">
-        <legend>使用说明</legend>
+      </fieldset>
+      </Teleport>
+      <aside id="sp" aria-labelledby="diff-title">
+        <div class="editor-heading"><h3 id="diff-title">版本差异 <span class="count-badge">{{ diffItems.length }}</span></h3></div>
+        <div class="diff-controls">
+          <label class="sr-only" for="diffSearch">搜索键名或英文内容</label><input id="diffSearch" type="search" v-model="diffSearch" placeholder="搜索键名或英文内容…">
+          <div class="diff-filters" role="group" aria-label="筛选差异类型">
+            <button type="button" v-for="filter in diffFilters" :key="filter.value" :class="{active: diffFilter === filter.value}" :aria-pressed="diffFilter === filter.value" @click="diffFilter = filter.value">{{ filter.label }} <span>{{ filter.value === 'all' ? diffItems.length : diffCounts[filter.value] }}</span></button>
+          </div>
+        </div>
+        <div class="diff-list" tabindex="0" aria-label="版本差异列表">
+          <div v-if="!diffItems.length" class="empty-state"><span class="empty-icon" aria-hidden="true">⇄</span><strong>{{ hasGeneratedContent() ? '两个版本没有差异' : '尚未对比' }}</strong><p>{{ hasGeneratedContent() ? '可以继续编辑或导出 JSON。' : '导入新旧英文文件后点击「对比」。' }}</p></div>
+          <div v-else-if="!filteredDiffItems.length" class="empty-state"><strong>没有匹配的差异</strong><p>试试其它关键词或类型。</p><button type="button" @click="diffSearch = ''; diffFilter = 'all'">清除筛选</button></div>
+          <ul v-else><li v-for="diff in locatedDiffItems" :key="diff.scope + ':' + diff.key" :class="['diff-' + diff.type, {'is-locatable': !!diff.location.line, 'is-current': activeDiff?.scope === diff.scope && activeDiff?.key === diff.key && activeDiff?.type === diff.type}]" @click="handleDiffClick(diff, $event)">
+            <span class="change-symbol" role="img" :aria-label="{added: '新增', changed: '修改', removed: '删除'}[diff.type]">{{ {added: '+', changed: '~', removed: '−'}[diff.type] }}</span><div class="diff-body"><div class="diff-item-heading"><strong :class="{'diff-green': diff.type === 'added', 'diff-red': diff.type === 'removed', 'diff-blue': diff.type === 'changed'}">{{ diff.key }}</strong><button v-if="diff.location.line" type="button" class="diff-line" :title="(diff.location.source === 'oldEN' ? '旧版英文' : '输出 JSON') + ' · 第 ' + diff.location.line + ' 行'" :aria-label="'定位到' + (diff.location.source === 'oldEN' ? '旧版英文' : '输出 JSON') + '第 ' + diff.location.line + ' 行'" @click.stop="revealDiff(diff)">{{ diff.location.source === 'oldEN' ? '旧 ' : '' }}L{{ diff.location.line }}</button><span v-else class="diff-line unavailable" title="当前 JSON 中没有可定位的唯一条目">—</span></div><p v-if="diff.type === 'changed'"><span class="old-value"><span v-for="(segment, index) in diff.segments.old" :key="index" :class="{'diff-fragment removed-fragment': segment.changed}">{{ segment.text }}</span></span><span class="new-value"><span v-for="(segment, index) in diff.segments.new" :key="index" :class="{'diff-fragment added-fragment': segment.changed}">{{ segment.text }}</span></span></p></div>
+          </li></ul>
+        </div>
+        <div class="diff-footer" role="status">显示 {{ filteredDiffItems.length }} / {{ diffItems.length }} 项差异</div>
+      </aside>
+      </div>
+        <section v-if="reviewEnabled && hasTranslatedJson && reviewPlan.items.length" class="review-results" aria-labelledby="review-title">
+          <div class="step-card review-heading" :class="{'is-collapsed': collapsedSections.review}" @click="toggleSection('review')">
+            <h3 id="review-title"><button type="button" class="step-toggle" :aria-expanded="!collapsedSections.review" aria-controls="review-body" @click.stop="toggleSection('review')">校对建议 <span class="count-badge">{{ reviewCounts.all }}</span></button></h3>
+            <span class="review-run-status" role="status">{{ isReviewing ? '正在校对' : '' }}</span>
+            <svg class="step-chevron" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><path d="m5 7 5 5 5-5"/></svg>
+          </div>
+          <div id="review-body" class="step-body" :class="{'is-collapsed': collapsedSections.review}" :inert="collapsedSections.review" :aria-hidden="collapsedSections.review"><div class="step-content">
+            <div class="review-toolbar">
+              <div class="review-filters" role="group" aria-label="筛选校对条目">
+                <button v-for="filter in reviewFilters" :key="filter.value" type="button" :data-review-filter="filter.value" :class="{active: reviewFilter === filter.value}" :aria-pressed="reviewFilter === filter.value" @click="reviewFilter = filter.value">{{ filter.label }} <span>{{ reviewCounts[filter.value] }}</span></button>
+              </div>
+              <span class="review-visible-count">显示 {{ reviewEditorItems.length }} 项</span>
+            </div>
+            <p v-if="reviewEditMessage" class="review-feedback error-message" role="status">{{ reviewEditMessage }}</p>
+            <div v-if="!reviewEditorItems.length" class="review-empty" role="status">{{ reviewFilter === 'attention' ? '没有待处理的校对条目' : reviewFilter === 'handled' ? '尚未处理校对条目' : '没有校对条目' }}</div>
+            <div v-else class="review-items" role="list">
+              <article v-for="item in reviewEditorItems" :key="item.fingerprint" class="review-item" role="listitem">
+                <header class="review-item-heading">
+                  <span class="review-kind" :class="item.record.changeType === 'added' ? 'diff-green' : 'diff-blue'" :aria-label="item.record.changeType === 'added' ? '新增' : '修改'">{{ item.record.changeType === 'added' ? '+' : '~' }}</span>
+                  <p class="review-entry-title"><code class="review-key" :class="item.record.changeType === 'added' ? 'diff-green' : 'diff-blue'">{{ item.record.key }}</code>: <span v-if="item.record.changeType === 'added'" class="review-inline-source">{{ item.record.newEnglish }}</span><span v-else class="old-value review-inline-source" aria-label="旧英文"><span v-for="(segment, index) in item.segments.old" :key="index" :class="{'diff-fragment removed-fragment': segment.changed}">{{ segment.text }}</span></span></p>
+                  <span class="review-state" :class="'review-state-' + getReviewDisplayStatus(item).tone">{{ getReviewDisplayStatus(item).label }}</span>
+                </header>
+                <div v-if="item.record.changeType === 'changed'" class="review-source">
+                  <p class="new-value" aria-label="新英文"><span v-for="(segment, index) in item.segments.new" :key="index" :class="{'diff-fragment added-fragment': segment.changed}">{{ segment.text }}</span></p>
+                </div>
+                <div class="review-comparison">
+                  <div class="review-current">
+                    <label :for="'review-draft-' + item.record.id">当前译文</label>
+                    <textarea :id="'review-draft-' + item.record.id" class="review-translation" rows="1" :value="getReviewDraft(item)" :disabled="isReviewing || isTranslating" @input="setReviewDraft(item, $event.target.value)"></textarea>
+                    <div v-if="getReviewDraft(item) !== item.record.translation" class="review-actions review-edit-actions">
+                      <button type="button" class="review-primary" :disabled="isReviewing || isTranslating" @click="applyReviewEdit(item, 'edited')">保存修改</button>
+                      <button type="button" :disabled="isReviewing || isTranslating" @click="cancelReviewEdit(item)">放弃修改</button>
+                      <span class="review-draft-status">未保存</span>
+                    </div>
+                  </div>
+                  <div class="review-assessment">
+                    <div class="review-match">
+                      <span class="review-column-label" title="机械匹配英文正文，排除代码、模板、URL、命令及占位符；不使用 AI 结论">匹配原因</span>
+                      <ul v-if="item.matches.length" class="review-match-reasons">
+                        <li v-for="match in item.matches" :key="match.type">
+                          <strong class="review-match-type">{{ match.type }}</strong>
+                          <p v-for="entry in match.entries" :key="entry.id">{{ entry.text }}</p>
+                        </li>
+                      </ul>
+                      <p v-else class="review-advice">未命中</p>
+                    </div>
+                    <div class="review-suggestion">
+                    <span class="review-column-label">{{ item.error ? '校对失败' : '校对意见' }}</span>
+                    <template v-if="item.error">
+                      <p class="review-advice">尚未取得有效的校对意见，当前译文未改动。</p>
+                      <details class="review-failure"><summary>失败详情</summary><p class="error-message">{{ item.error }}</p></details>
+                    </template>
+                    <template v-else v-for="result in [item.result || item.decision?.result]">
+                      <template v-if="result">
+                        <span v-if="!item.result" class="review-history-note">修改前的建议 · 当前译文待重新校对</span>
+                        <p v-for="(paragraph, index) in getReviewOpinionParagraphs(result)" :key="index" :class="index === 0 ? 'review-reason' : 'review-advice'">{{ paragraph }}</p>
+                        <template v-if="result.replacement"><span class="review-column-label review-replacement-label">建议译文</span><pre class="review-replacement">{{ result.replacement }}</pre></template>
+                        <p v-if="result.status === 'pass' && !result.reason" class="review-advice">未发现需要修改的问题。</p>
+                        <p v-if="result.replacementError" class="error-message">建议译文结构不符，请手动编辑。</p>
+                      </template>
+                      <p v-else class="review-advice">尚未校对，或内容与配置已变化。</p>
+                    </template>
+                    <div class="review-actions">
+                      <button v-if="item.result?.status === 'issue' && item.result.replacement && !item.handled" type="button" class="review-primary" :disabled="isReviewing || isTranslating" @click="applyReviewEdit(item, 'accepted')">采纳建议</button>
+                      <button v-if="item.result && !item.handled" type="button" :disabled="isReviewing || isTranslating" @click="keepReviewTranslation(item)">保留原译</button>
+                      <button v-if="item.decision" type="button" :disabled="isReviewing || isTranslating" @click="undoReviewEdit(item)">撤销处理</button>
+                    </div>
+                    </div>
+                  </div>
+                </div>
+              </article>
+            </div>
+          </div></div>
+        </section>
+      </div></div>
+    </section>
+    <section id="introduction" class="panel" aria-labelledby="guide-title">
+      <div class="step-card" :class="{'is-collapsed': collapsedSections.introduction}" @click="toggleSection('introduction')">
+        <h2 id="guide-title"><button type="button" class="step-toggle" :aria-expanded="!collapsedSections.introduction" aria-controls="introduction-body" @click.stop="toggleSection('introduction')">使用说明与常见问题</button></h2>
+        <svg class="step-chevron" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><path d="m5 7 5 5 5-5"/></svg>
+      </div>
+      <div id="introduction-body" class="step-body" :class="{'is-collapsed': collapsedSections.introduction}" :inert="collapsedSections.introduction" :aria-hidden="collapsedSections.introduction">
+        <div class="step-content">
+          <div class="guide-content">
         <b>对于有提供支持的 API 的用户：</b>
         <ol class="introduction-list">
           <li class="introduction-list-li">
-            填写 API 配置并保存。密钥仅保存在当前页面内存中，刷新页面后需要重新填写。
+            API 配置修改后立即生效。密钥仅保存在当前页面内存中，刷新页面后需要重新填写。
           </li>
           <li class="introduction-list-li">
             上传旧版英文文件（你保留的旧版 strings.json；如若刚刚更新，也可以从 GitKraken 安装目录的旧版版号目录中获取）、新版英文文件（当前
@@ -423,7 +524,7 @@
             然后点击 【对比】 获取差异内容。
           </li>
           <li class="introduction-list-li">
-            点击 【自动翻译】；启用校对后按钮显示【自动翻译并校对】，翻译成功后按所选范围自动校对。
+            点击 【翻译】；启用校对后按钮显示【翻译并校对】，翻译成功后按所选范围自动校对。
             运行期间按钮显示“翻译中……”或“校对中……”并暂时禁用。校对失败不影响已生成的译文及导出。
           </li>
           <li class="introduction-list-li">
@@ -487,7 +588,7 @@
               </ul>
             </li>
             <li class="introduction-list-li">
-              按下【自动翻译】后看起来没有反应：
+              按下【翻译】后看起来没有反应：
               <ul>
                 <li class="disc-list-item">
                   如果按钮显示“翻译中……”并处于禁用状态，说明翻译任务正在执行，请等待完成或错误提示。
@@ -595,37 +696,13 @@
                rel="noopener noreferrer">收费标准</a>
           </p>
         </details>
-      </fieldset>
-    </div>
-
-    <div id="sp">
-      <div>
-        <b>差异项（{{ diffItems.length }}）
-          <span class="diff-green">新增</span>
-          <span class="diff-red"> 删减</span>
-          <span class="diff-blue">改动</span>
-        </b>
+          </div>
+        </div>
       </div>
-      <ul>
-        <li v-for="(diff, index) in diffItems" :key="index"
-            :class="{'diff-green': diff.color === 'green',
-                     'diff-red': diff.color === 'red',
-                     'diff-blue': diff.color === 'blue'}">
-          <!-- 改动时显示旧值 -> 新值 -->
-          <span v-if="diff.type==='changed'">
-            {{ index + 1 }}. {{ diff.key }}（{{ diff.oldValue }} => {{ diff.newValue }}）
-          </span>
-          <!-- 新增/删减只显示 key -->
-          <span v-else-if="diff.type==='added'">
-            {{ index + 1 }}. {{ diff.key }}
-          </span>
-          <span v-else-if="diff.type==='removed'">
-            {{ index + 1 }}. {{ diff.key }}
-          </span>
-        </li>
-      </ul>
-    </div>
-  </div>
+    </section>
+  </main>
+  <script defer src="./assets/js/json-editor.js"></script>
+  <script defer src="./assets/js/text-diff.js"></script>
   <script defer src="./assets/js/reviewer.js"></script>
   <script defer src="./assets/js/comparator.js"></script>
 </body>

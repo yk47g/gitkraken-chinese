@@ -2,7 +2,7 @@
  * @file 比较器页面的交互、JSON 差异分析与翻译逻辑。
  */
 
-/* global Vue, axios, $, CryptoJS */
+/* global Vue, axios, $, CryptoJS, comparatorReviewer */
 
 /** OpenAI 默认模型标识。 */
 const DEFAULT_OPENAI_MODEL = 'gpt-4o-mini';
@@ -42,7 +42,13 @@ const TRANSLATION_RETRY_DELAY = 1000;
 /** 有道 JSONP 请求的超时时间（毫秒）。 */
 const YOUDAO_REQUEST_TIMEOUT = 15000;
 
+/** 输入密钥后自动获取模型的防抖间隔。 */
+const MODEL_LOAD_DELAY = 800;
+/** 自动查询模型前的最短密钥长度，失焦时仍可立即验证短输入。 */
+const MODEL_KEY_MIN_LENGTH = 20;
+
 const app = Vue.createApp({
+  mixins: [comparatorReviewer],
   data() {
     return {
       /**
@@ -60,6 +66,8 @@ const app = Vue.createApp({
       diffItems: [],
       // 当前控制台生成的内容
       generatedContent: '',
+      // 仅成功生成自动翻译后的 JSON 才开放重新校对，后续人工编辑仍需通过 JSON 校验。
+      hasTranslatedJson: false,
 
       // 提示
       showOldEnError: false,
@@ -110,6 +118,8 @@ const app = Vue.createApp({
       // 模型列表状态提示
       modelMessage: '',
       modelMessageType: 'success',
+      // 按服务和密钥复用当前页面的模型查询及结果，不持久化。
+      modelCatalogs: new Map(),
       // 各 API 的模型列表防抖计时器
       modelLoadTimers: {
         openai: null,
@@ -183,6 +193,13 @@ const app = Vue.createApp({
     };
   },
   computed: {
+    /**
+     * 读取当前翻译凭据的请求状态，避免其它服务或旧密钥的错误阻止操作。
+     * @return {Object} 当前配置的拦截状态和提示。
+     */
+    translationApiStatus() {
+      return this.getModelApiStatus(this.selectedApi, this[this.selectedApi]?.apiKey || '');
+    },
     /**
      * 返回 DeepSeek 当前所处的峰谷时段。
      *
@@ -308,13 +325,14 @@ const app = Vue.createApp({
     },
 
     /**
-     * 提取语言文件的键值及原始字符串写法。
+     * 提取语言文件的键值及原始字符串写法，并撤销旧输入对应的重新校对资格。
      *
      * @param {Object} json 已解析的语言文件。
      * @param {'newEn'|'oldZh'|'oldEN'} fileType 文件类型。
      * @param {string} rawText 文件原文，用于保留 JSON 转义。
      */
     processJsonKeys(json, fileType, rawText = '') {
+      this.hasTranslatedJson = false;
       const rawValues = this.getRawJsonValues(rawText);
       ['languageOption', 'menuStrings', 'strings'].forEach(scope => {
         if (!json[scope]) return;
@@ -338,6 +356,15 @@ const app = Vue.createApp({
      * @return {Map<string, string>} 作用域与键名对应的原始字符串内容。
      */
     getRawJsonValues(rawText) {
+      return new Map(Array.from(this.getRawJsonEntries(rawText), ([key, entry]) => [key, entry.rawValue]));
+    },
+
+    /**
+     * 定位作用域内字符串的原始内容及字符区间，保留转义并记录重复键。
+     * @param {string} rawText 已通过 JSON 解析的原文。
+     * @return {Map<string, Object>} 字符串区间、原文及出现次数。
+     */
+    getRawJsonEntries(rawText) {
       const values = new Map();
       const tokens = /"((?:\\.|[^"\\])*)"\s*(:)?|[{}\[\]]/g;
       let depth = 0;
@@ -353,7 +380,9 @@ const app = Vue.createApp({
               key = name;
             }
           } else if (depth === 2 && scope !== null && key !== null) {
-            values.set(scope + '\u0000' + key, match[1]);
+            const id = scope + '\u0000' + key;
+            values.set(id, {rawValue: match[1], start: match.index + 1,
+              end: match.index + 1 + match[1].length, count: (values.get(id)?.count || 0) + 1});
           }
         } else if (match[0] === '{' || match[0] === '[') {
           depth++;
@@ -500,8 +529,10 @@ const app = Vue.createApp({
     /**
      * 按新版英文的布局生成 JSON，保留键名及来源字符串的转义写法。
      * 新增和修改项采用翻译结果，尚未翻译时采用新版英文；未变化的项沿用旧中文。
+     * 生成时重置译文完成标记，由成功的自动翻译流程确认可重新校对。
      */
     autoGen() {
+      this.hasTranslatedJson = false;
       // 1. 把旧版中文转为字典
       const oldCnDict = {
         languageOption: {},
@@ -602,20 +633,23 @@ const app = Vue.createApp({
     },
 
     /**
-     * 自动翻译差异项，全部批次通过结构校验后统一应用结果并生成 JSON。
+     * 自动翻译差异项，全部批次通过结构校验后生成 JSON，并按启用状态接续可选校对。
      *
      * @return {Promise<void>}
      */
     async autoTranslate() {
-      if (this.isTranslating) {
+      if (this.isTranslating || this.isReviewing) {
         return;
       }
+      if (this.translationApiStatus.blocked) return;
+      const reviewAfterTranslation = this.reviewEnabled;
 
       this.showNewEnError = false;
       this.showOldEnError = false;
       this.showOldZhError = false;
       this.errorMsg = null;
       this.translationMessage = '';
+      if (reviewAfterTranslation) this.reviewMessage = '';
 
       // 验证 API 配置
       if (this.selectedApi === 'openai') {
@@ -672,10 +706,17 @@ const app = Vue.createApp({
           item.translatedValue = value;
         });
         this.autoGen();
+        this.hasTranslatedJson = true;
         this.translationMessage = '翻译并整理完成。';
         this.translationMessageType = 'success';
+        if (reviewAfterTranslation && this.reviewEnabled && this.reviewModelCatalog?.status === 'loading') {
+          await this.reviewModelCatalog.promise;
+        }
       } finally {
         this.isTranslating = false;
+      }
+      if (reviewAfterTranslation && this.reviewEnabled) {
+        await this.startReview();
       }
     },
 
@@ -1057,7 +1098,7 @@ const app = Vue.createApp({
      * @param {'openai'|'deepseek'} provider API 提供方。
      */
     loadModelsImmediately(provider) {
-      void this.loadModels(provider);
+      void this.loadModels(provider, true, true);
     },
 
     /**
@@ -1100,13 +1141,13 @@ const app = Vue.createApp({
     },
 
     /**
-     * 判断当前翻译 API 是否已完成必要配置。
+     * 判断当前翻译 API 是否已填写必要配置，模型服务还须通过当前凭据验证。
      *
      * @return {boolean} 当前 API 是否已配置。
      */
     isApiConfigured() {
       if (this.selectedApi === 'openai' || this.selectedApi === 'deepseek') {
-        return this.hasProviderApiKey(this.selectedApi);
+        return this.hasProviderApiKey(this.selectedApi) && !this.translationApiStatus.blocked;
       }
       if (this.selectedApi === 'youdao') {
         return Boolean(
@@ -1159,17 +1200,21 @@ const app = Vue.createApp({
     scheduleModelLoad(provider) {
       clearTimeout(this.modelLoadTimers[provider]);
       this.modelsLoadCompleted[provider] = false;
+      if (provider === this.selectedApi) {
+        this.clearModelMessage();
+        this.saveMessage = '';
+      }
 
       const apiKey = provider === 'openai' ? this.openai.apiKey : this.deepseek.apiKey;
-      if (!apiKey || apiKey.trim().length < 20) {
+      if (!apiKey || apiKey.trim().length < MODEL_KEY_MIN_LENGTH) {
         return;
       }
 
       this.modelLoadTimers[provider] = setTimeout(() => {
         if (this.selectedApi === provider) {
-          this.loadModelsImmediately(provider);
+          void this.loadModels(provider);
         }
-      }, 800);
+      }, MODEL_LOAD_DELAY);
     },
 
     /**
@@ -1310,111 +1355,107 @@ const app = Vue.createApp({
     },
 
     /**
-     * 获取指定 API 的可用模型列表。
-     *
-     * @param {'openai'|'deepseek'} provider API 提供方。
+     * 返回服务对应的推荐模型。
+     * @param {'openai'|'deepseek'} provider 服务提供方。
+     * @return {string} 推荐模型标识。
+     */
+    getDefaultModel(provider) {
+      return provider === 'openai' ? DEFAULT_OPENAI_MODEL : DEFAULT_DEEPSEEK_MODEL;
+    },
+
+    /**
+     * 模型服务只有当前凭据获取成功才开放请求入口，未验证、获取中及失败均保持拦截。
+     * @param {string} provider 服务提供方。
+     * @param {string} apiKey 当前配置的密钥。
+     * @return {{blocked: boolean, message: string, type: string}} 是否阻止请求及对应提示。
+     */
+    getModelApiStatus(provider, apiKey) {
+      if (!['openai', 'deepseek'].includes(provider)) return {blocked: false, message: '', type: 'success'};
+      const catalog = this.modelCatalogs.get(JSON.stringify([provider, apiKey.trim()]));
+      if (catalog?.status === 'loading') return {blocked: true, message: '正在获取模型……', type: 'success'};
+      if (catalog?.status === 'error') return {blocked: true, message: catalog.error, type: 'error'};
+      if (catalog?.status === 'ready') return {blocked: false, message: '', type: 'success'};
+      return {blocked: true, message: apiKey.trim() ? '等待验证 API 密钥……' : '', type: 'success'};
+    },
+
+    /**
+     * 为同服务、同密钥提供共享的模型目录及在途请求，结果仅驻留当前页面。
+     * @param {'openai'|'deepseek'} provider 服务提供方。
+     * @param {string} apiKey 当前区域的密钥。
+     * @param {boolean} force 是否重新查询已完成的目录，在途请求仍复用。
+     * @return {Promise<Object>} 含状态、选项、价格和安全错误提示的目录。
+     */
+    async requestModelCatalog(provider, apiKey, force = false) {
+      const key = apiKey.trim();
+      const id = JSON.stringify([provider, key]);
+      const existing = this.modelCatalogs.get(id);
+      if (existing && (existing.status === 'loading' || !force)) return existing.promise;
+      this.modelCatalogs.set(id, {
+        status: 'loading', options: this.buildModelOptions(this.getDefaultModel(provider), []),
+        priceMap: {}, error: '', promise: null
+      });
+      const catalog = this.modelCatalogs.get(id);
+      catalog.promise = (async () => {
+        try {
+          const url = provider === 'openai' ? 'https://api.openai.com/v1/models' : 'https://api.deepseek.com/models';
+          const pricingUrl = provider === 'openai' ? OPENAI_PUBLIC_PRICING_URL : DEEPSEEK_PUBLIC_PRICING_URL;
+          const [response, pricing] = await Promise.all([
+            axios.get(url, {headers: {Authorization: `Bearer ${key}`, 'Content-Type': 'application/json'}, timeout: 15000}),
+            axios.get(pricingUrl, {timeout: 15000}).catch(() => null)
+          ]);
+          if (!Array.isArray(response.data?.data)) throw new Error('Invalid model list');
+          if (typeof pricing?.data === 'string') {
+            catalog.priceMap = provider === 'openai'
+                ? this.parseOpenAIPublicPrices(pricing.data) : this.parseDeepSeekPublicPrices(pricing.data);
+          }
+          const latest = response.data.data.filter(model => provider === 'openai'
+              ? this.isOpenAIChatModel(model?.id) : typeof model?.id === 'string' && model.id.trim())
+              .sort((a, b) => (Number(b.created) || 0) - (Number(a.created) || 0)).slice(0, 5);
+          catalog.options = this.buildModelOptions(this.getDefaultModel(provider), latest, catalog.priceMap);
+          catalog.status = 'ready';
+        } catch (error) {
+          const status = error.response?.status;
+          const detail = status ? `（HTTP ${status}）` : '（网络请求失败）';
+          catalog.error = `获取 ${provider === 'openai' ? 'OpenAI' : 'DeepSeek'} 模型失败${detail}。`;
+          catalog.status = 'error';
+        }
+        return catalog;
+      })();
+      return catalog.promise;
+    },
+
+    /**
+     * 获取翻译 API 的模型目录，使用与校对相同的筛选、价格标签和错误处理。
+     * @param {'openai'|'deepseek'} provider 服务提供方。
      * @param {boolean} showLoading 是否显示加载状态。
+     * @param {boolean} force 是否主动刷新已完成的目录。
      * @return {Promise<boolean>} 是否成功获取模型列表。
      */
-    async loadModels(provider, showLoading = true) {
-      const apiKey = provider === 'openai' ? this.openai.apiKey : this.deepseek.apiKey;
-      const url = provider === 'openai'
-          ? 'https://api.openai.com/v1/models'
-          : 'https://api.deepseek.com/models';
-      const pricingUrl = provider === 'openai'
-          ? OPENAI_PUBLIC_PRICING_URL
-          : DEEPSEEK_PUBLIC_PRICING_URL;
+    async loadModels(provider, showLoading = true, force = false) {
+      const apiKey = this[provider].apiKey.trim();
       const requestId = ++this.modelRequestIds[provider];
-
       clearTimeout(this.modelLoadTimers[provider]);
-      if (!apiKey) {
-        this.modelsLoadCompleted[provider] = false;
-        return false;
-      }
       this.modelsLoadCompleted[provider] = false;
-
-      if (showLoading) {
+      if (!apiKey) return false;
+      if (provider === this.selectedApi) this.saveMessage = '';
+      if (showLoading && provider === this.selectedApi) {
         this.modelMessage = '正在获取模型……';
         this.modelMessageType = 'success';
       }
-
-      try {
-        const [resp, pricingResp] = await Promise.all([
-          axios.get(url, {
-            headers: {
-              'Authorization': `Bearer ${apiKey}`,
-              'Content-Type': 'application/json'
-            }
-          }),
-          axios.get(pricingUrl, {timeout: 15000}).catch(error => {
-            console.error('[loadModels] pricing', error.response || error);
-            return null;
-          })
-        ]);
-        if (requestId !== this.modelRequestIds[provider]) {
-          return false;
-        }
-
-        if (pricingResp) {
-          if (provider === 'openai') {
-            this.openaiPriceMap = this.parseOpenAIPublicPrices(pricingResp.data);
-          } else {
-            this.deepseekPriceMap = this.parseDeepSeekPublicPrices(pricingResp.data);
-          }
-        }
-
-        const models = Array.isArray(resp.data.data) ? resp.data.data : [];
-        const latestModels = models
-            .filter(model => provider === 'openai'
-                ? this.isOpenAIChatModel(model.id)
-                : typeof model.id === 'string' && model.id.trim())
-            .sort((a, b) => (Number(b.created) || 0) - (Number(a.created) || 0))
-            .slice(0, 5);
-
-        if (provider === 'openai') {
-          this.openaiModels = this.buildModelOptions(
-              DEFAULT_OPENAI_MODEL,
-              latestModels,
-              this.openaiPriceMap
-          );
-          if (!this.openaiModels.some(model => model.id === this.openai.model)) {
-            this.openai.model = this.openaiModels[0].id;
-            this.openai.reasoningEffort = '';
-          }
-        } else {
-          this.deepseekModels = this.buildModelOptions(
-              DEFAULT_DEEPSEEK_MODEL,
-              latestModels,
-              this.deepseekPriceMap
-          );
-          if (!this.deepseekModels.some(model => model.id === this.deepseek.model)) {
-            this.deepseek.model = this.deepseekModels[0].id;
-          }
-        }
-
-        if (provider === this.selectedApi) {
-          this.modelMessage = '';
-        }
-        return true;
-      } catch (error) {
-        if (requestId !== this.modelRequestIds[provider]) {
-          return false;
-        }
-        if (provider === this.selectedApi) {
-          const status = error.response && error.response.status;
-          const statusText = status ? `（HTTP ${status}）` : '（网络请求失败）';
-          this.modelMessage = provider === 'openai'
-              ? `获取 OpenAI 模型失败${statusText}，已保留推荐模型。`
-              : `获取 DeepSeek 模型失败${statusText}，已保留推荐模型。`;
-          this.modelMessageType = 'error';
-        }
-        console.error('[loadModels]', error.response || error);
-        return false;
-      } finally {
-        if (requestId === this.modelRequestIds[provider]) {
-          this.modelsLoadCompleted[provider] = true;
-        }
+      const catalog = await this.requestModelCatalog(provider, apiKey, force);
+      if (requestId !== this.modelRequestIds[provider] || apiKey !== this[provider].apiKey.trim()) return false;
+      this[provider + 'Models'] = catalog.options;
+      this[provider + 'PriceMap'] = catalog.priceMap;
+      if (!catalog.options.some(model => model.id === this[provider].model)) {
+        this[provider].model = catalog.options[0].id;
+        this[provider].reasoningEffort = '';
       }
+      if (provider === this.selectedApi) {
+        this.modelMessage = catalog.error;
+        this.modelMessageType = catalog.status === 'error' ? 'error' : 'success';
+      }
+      this.modelsLoadCompleted[provider] = true;
+      return catalog.status === 'ready';
     },
 
     /**
@@ -1556,9 +1597,11 @@ const app = Vue.createApp({
     },
 
     /**
-     * 保存 API 配置。
+     * 保存 API 配置；模型获取未完成或失败时沿用配置区提示，不重复报错。
+     * @return {Promise<void>} 配置检查结束。
      */
     async saveKeys() {
+      if (this.translationApiStatus.blocked) { this.saveMessage = ''; return; }
       // 获取 AppKey 和 AppSecret 或 OpenAI API 密钥的表单内容
       if (this.selectedApi === 'openai') {
         const apiKey = this.openai.apiKey.trim();

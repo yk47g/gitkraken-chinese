@@ -2,7 +2,7 @@
  * @file 比较器页面的交互、JSON 差异分析与翻译逻辑。
  */
 
-/* global Vue, axios, $, CryptoJS, comparatorReviewer */
+/* global Vue, axios, $, CryptoJS, comparatorReviewer, COMPARATOR_RULES */
 
 /** OpenAI 默认模型标识。 */
 const DEFAULT_OPENAI_MODEL = 'gpt-4o-mini';
@@ -147,49 +147,9 @@ const app = Vue.createApp({
         to: 'zh-CHS',
       },
 
-      // 固定翻译词汇
-      fixedTranslations: [
-        {term: 'Agent (AI development)', translation: '智能体'},
-        {term: 'Agent (SSH authentication)', translation: '代理'},
-        {term: 'Annotated Tag', translation: '注解标签'},
-        {term: 'Bisect', translation: '二分查找'},
-        {term: 'Cherry Pick', translation: '拣选'},
-        {term: 'Coding Agent', translation: '编程智能体'},
-        {term: 'Collaborator', translation: '协作者'},
-        {term: 'Compose', translation: '编写'},
-        {term: 'Conventional Commits', translation: '约定式提交'},
-        {term: 'DETACHED HEAD', translation: '游离 HEAD'},
-        {term: 'Email (message)', translation: '电子邮件'},
-        {term: 'Email Address (including Email when it denotes an address)', translation: '电子邮件地址'},
-        {term: 'Filter', translation: '过滤器'},
-        {term: 'Fork', translation: '派生/派生仓库'},
-        {term: 'Git Provider', translation: 'Git 托管'},
-        {term: 'GitKraken Desktop', translation: 'GitKraken 桌面版'},
-        {term: 'Graph (Git commit graph)', translation: '图'},
-        {term: 'GUI', translation: '图形用户界面'},
-        {term: 'Hunk', translation: '区块'},
-        {term: 'Others', translation: '其它'},
-        {term: 'Pull Request', translation: '拉取请求'},
-        {term: 'Rebase', translation: '变基'},
-        {term: 'Repo', translation: '仓库'},
-        {term: 'Solo', translation: '单独显示'},
-        {term: 'Squash Merge', translation: '压缩合并'},
-        {term: 'SSH Agent', translation: 'SSH 代理'},
-        {term: 'Stage', translation: '暂存'},
-        {term: 'Stash', translation: '贮藏'},
-        {term: 'Token (AI model processing units)', translation: '词元'},
-        {term: 'Token (authentication or authorization credentials)', translation: '令牌'},
-        {term: 'Working directory', translation: '工作目录'},
-        {term: 'Workspace', translation: '工作区'}
-      ],
-
-      // 需要保留的专有名词数组
-      keepTranslations: [
-        'Launchpad',
-        'WIP',
-        'Gitflow',
-        'Toast',
-      ]
+      // 词表由 README 生成，翻译和校对共用同一来源。
+      fixedTranslations: COMPARATOR_RULES.fixed,
+      keepTranslations: COMPARATOR_RULES.keep
     };
   },
   computed: {

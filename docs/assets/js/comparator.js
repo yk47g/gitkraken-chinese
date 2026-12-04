@@ -140,6 +140,8 @@ const app = Vue.createApp({
       // 固定翻译词汇
       fixedTranslations: [
         {term: 'Agent (AI development)', translation: '智能体'},
+        {term: 'Agent (SSH authentication)', translation: '代理'},
+        {term: 'Annotated Tag', translation: '注解标签'},
         {term: 'Bisect', translation: '二分查找'},
         {term: 'Cherry Pick', translation: '拣选'},
         {term: 'Coding Agent', translation: '编程智能体'},
@@ -161,6 +163,7 @@ const app = Vue.createApp({
         {term: 'Rebase', translation: '变基'},
         {term: 'Repo', translation: '仓库'},
         {term: 'Solo', translation: '单独显示'},
+        {term: 'Squash Merge', translation: '压缩合并'},
         {term: 'SSH Agent', translation: 'SSH 代理'},
         {term: 'Stage', translation: '暂存'},
         {term: 'Stash', translation: '贮藏'},
@@ -175,6 +178,7 @@ const app = Vue.createApp({
         'Launchpad',
         'WIP',
         'Gitflow',
+        'Toast',
       ]
     };
   },

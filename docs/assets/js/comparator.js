@@ -602,7 +602,7 @@ const app = Vue.createApp({
     },
 
     /**
-     * 自动翻译差异项，并在全部批次成功后重新生成 JSON。
+     * 自动翻译差异项，全部批次通过结构校验后统一应用结果并生成 JSON。
      *
      * @return {Promise<void>}
      */
@@ -647,19 +647,20 @@ const app = Vue.createApp({
 
       this.isTranslating = true;
       try {
+        const pendingTranslations = [];
         for (let i = 0; i < toTranslate.length; i += TRANSLATION_BATCH_SIZE) {
           const batch = toTranslate.slice(i, i + TRANSLATION_BATCH_SIZE);
           const translations = await this.requestTranslationsWithRetry(batch, this.selectedApi);
 
           if (!translations) {
             if (!this.errorMsg) {
-              this.errorMsg = '翻译结果数量与待翻译条目不一致，已停止生成以避免输出不完整。';
+              this.errorMsg = '翻译结果未通过结构校验，已停止生成。';
             }
             return;
           }
 
           batch.forEach((item, index) => {
-            item.translatedValue = translations[index];
+            pendingTranslations.push({item, value: translations[index]});
           });
 
           if (i + TRANSLATION_BATCH_SIZE < toTranslate.length) {
@@ -667,6 +668,9 @@ const app = Vue.createApp({
           }
         }
 
+        pendingTranslations.forEach(({item, value}) => {
+          item.translatedValue = value;
+        });
         this.autoGen();
         this.translationMessage = '翻译并整理完成。';
         this.translationMessageType = 'success';
@@ -676,11 +680,11 @@ const app = Vue.createApp({
     },
 
     /**
-     * 分批请求翻译，并在结果不完整时自动重试。
+     * 分批请求翻译，并在请求失败或结果未通过结构校验时有限重试。
      *
-     * @param {Array<{newValue: string}>} batch 本批待翻译条目。
+     * @param {Array<{scope: string, key: string, newValue: string}>} batch 本批待翻译条目。
      * @param {'openai'|'deepseek'|'youdao'} provider 翻译服务提供方。
-     * @return {Promise<string[]|null>} 完整翻译结果，重试后仍不完整时返回 null。
+     * @return {Promise<string[]|null>} 通过校验的结果，重试后仍失败时返回 null。
      */
     async requestTranslationsWithRetry(batch, provider) {
       const query = batch.map(item => item.newValue).join(TRANSLATION_SEPARATOR);
@@ -696,10 +700,12 @@ const app = Vue.createApp({
             translations = await this.translateYoudao(query);
           }
 
-          if (this.isValidTranslationBatch(translations, batch.length)) {
+          const validationError = this.getTranslationBatchError(translations, batch);
+          if (!validationError) {
             this.errorMsg = null;
             return translations;
           }
+          this.errorMsg = validationError;
         } catch (error) {
           this.handleTranslationError(error);
         }
@@ -713,16 +719,46 @@ const app = Vue.createApp({
     },
 
     /**
-     * 判断翻译结果是否完整且有效。
+     * 检查结果数量、非空文本、占位符及控制字符，不判断译文语义。
      *
-     * @param {Array} translations 翻译结果。
-     * @param {number} expectedCount 预期条目数量。
-     * @return {boolean} 结果数量一致且每项均为非空字符串时返回 true。
+     * @param {unknown} translations 翻译接口返回的结果。
+     * @param {Array<{scope: string, key: string, newValue: string}>} batch 源条目。
+     * @return {string|null} 包含条目位置的错误说明，通过时返回 null。
      */
-    isValidTranslationBatch(translations, expectedCount) {
-      return Array.isArray(translations) &&
-          translations.length === expectedCount &&
-          translations.every(item => typeof item === 'string' && item.trim());
+    getTranslationBatchError(translations, batch) {
+      if (!Array.isArray(translations) || translations.length !== batch.length) {
+        const count = Array.isArray(translations) ? translations.length : '非数组';
+        return `翻译结果数量不符：应为 ${batch.length} 项，实际为 ${count}。`;
+      }
+      for (let i = 0; i < batch.length; i++) {
+        const item = batch[i];
+        const label = item.key ? `${item.scope || 'strings'}.${item.key}` : `第 ${i + 1} 项`;
+        const value = translations[i];
+        if (typeof value !== 'string' || !value.trim()) {
+          return `翻译结果结构校验失败（${label}）：译文不是非空字符串。`;
+        }
+        const expected = this.getTranslationPlaceholders(item.newValue);
+        const actual = this.getTranslationPlaceholders(value);
+        if (JSON.stringify(expected) !== JSON.stringify(actual)) {
+          return `翻译结果结构校验失败（${label}）：占位符的内容或次数不一致，应保留 ${expected.join('、') || '零个占位符'}。`;
+        }
+        const sourceControls = item.newValue.match(/[\u0000-\u001f\u007f]/g) || [];
+        const translatedControls = value.match(/[\u0000-\u001f\u007f]/g) || [];
+        if (JSON.stringify(sourceControls) !== JSON.stringify(translatedControls)) {
+          return `翻译结果结构校验失败（${label}）：换行或其它控制字符的顺序、数量不一致。`;
+        }
+      }
+      return null;
+    },
+
+    /**
+     * 提取语言文件使用的数字占位符和完整 EJS 模板表达式。
+     *
+     * @param {string} text 源文或译文。
+     * @return {string[]} 排序后的占位符列表，保留重复次数以允许语序调整。
+     */
+    getTranslationPlaceholders(text) {
+      return (text.match(/<%[\s\S]*?%>|\{\d+\}/g) || []).sort();
     },
 
     /**
@@ -808,7 +844,7 @@ const app = Vue.createApp({
       if (typeof result !== 'string' || !result.trim()) {
         throw new Error('OpenAI 返回了空内容。');
       }
-      return result.split(TRANSLATION_SEPARATOR).map(line => line.trim());
+      return result.split(TRANSLATION_SEPARATOR);
     },
 
     /**
@@ -858,7 +894,7 @@ const app = Vue.createApp({
       if (typeof result !== 'string' || !result.trim()) {
         throw new Error('DeepSeek 返回了空内容。');
       }
-      return result.split(TRANSLATION_SEPARATOR).map(line => line.trim());
+      return result.split(TRANSLATION_SEPARATOR);
     },
 
     /**
@@ -876,8 +912,8 @@ const app = Vue.createApp({
       const items = query.split(TRANSLATION_SEPARATOR);
       const results = [];
       for (const item of items) {
-        const text = item.trim();
-        if (!text) {
+        const text = item;
+        if (!text.trim()) {
           results.push('');
           continue;
         }
@@ -912,7 +948,7 @@ const app = Vue.createApp({
                 reject(new Error('有道翻译返回了空内容。'));
                 return;
               }
-              resolve(translation.trim());
+              resolve(translation);
             },
             error: function (xhr, status) {
               const message = status === 'timeout'

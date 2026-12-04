@@ -1,0 +1,33 @@
+# README 更新到主分支后，同步专有名词讨论正文。
+name: Sync terminology discussion
+
+on:
+  push:
+    branches: [master]
+    paths:
+      - 'README.md'
+      - 'scripts/sync-discussion.cjs'
+      - '.github/workflows/sync-discussion.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  discussions: write
+
+concurrency:
+  group: sync-terminology-discussion
+  cancel-in-progress: false
+
+jobs:
+  sync:
+    if: github.repository == 'yk47g/gitkraken-chinese' && github.ref == 'refs/heads/master'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: master
+      - name: Sync README to discussion
+        run: node scripts/sync-discussion.cjs
+        env:
+          GITHUB_TOKEN: ${{ github.token }}

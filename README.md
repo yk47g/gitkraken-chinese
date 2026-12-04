@@ -171,5 +171,6 @@ GitKraken 名称、商标、原始英文字符串及其他第三方内容，其�
 |  3   |  Gitflow  |                                  一种基于 Git 的工作流程（workflow）                                   |
 |  4   |   Toast   | [一种通知形式](https://learn.microsoft.com/zh-cn/windows/win32/shell/quickstart-sending-desktop-toast) |
 
-> 对应的代码部分在 `docs/assets/js/comparator.js` 的 `data()` 下，可以通过搜索 `固定翻译词汇` 或者 `fixedTranslations`
-> 找到。
+> 比较器自动从以上表格读取统一译法和保留词：
+> README 合并到 master 后会触发 Pages 构建更新；本地运行 `node scripts/comparator.cjs --serve`，修改 README 后刷新页面即可。
+> 静态构建运行 `node scripts/comparator.cjs <输出目录>`，省略目录时输出至 `临时文件/比较器构建`。

@@ -46,8 +46,11 @@
       <fieldset class="APIConfig">
         <legend>API 配置</legend>
 
+        <div class="api-columns">
+        <fieldset class="translation-config">
+        <legend>翻译</legend>
         <!-- 下拉菜单选择 API -->
-        <div class="input-group">
+        <div class="input-group api-selection">
           <label for="apiSelector">选择翻译 API：</label>
           <select id="apiSelector" v-model="selectedApi" class="selectForm" @change="handleApiChange">
             <option value="openai">OpenAI</option>
@@ -68,7 +71,7 @@
             <label for="openaiApiKey">OpenAI API 密钥：</label>
             <input type="password" id="openaiApiKey" v-model="openai.apiKey"
                    placeholder="sk-" class="selectForm" autocomplete="off" spellcheck="false"
-                   @input="scheduleModelLoad('openai')" @change="loadModelsImmediately('openai')">
+                   @input="scheduleModelLoad('openai')" @blur="loadModelsImmediately('openai')">
             <a class="field-link" href="https://platform.openai.com/api-keys" target="_blank"
                rel="noopener noreferrer">申请密钥</a>
           </div>
@@ -97,8 +100,8 @@
                 </div>
               </transition>
               <transition name="step-drawer">
-                <div class="input-group" v-if="modelMessage">
-                  <span class="save-message" :class="modelMessageType">{{ modelMessage }}</span>
+                <div class="input-group" v-if="translationApiStatus.message || modelMessage">
+                  <span class="save-message" :class="translationApiStatus.blocked ? translationApiStatus.type : modelMessageType">{{ translationApiStatus.message || modelMessage }}</span>
                 </div>
               </transition>
             </div>
@@ -112,7 +115,7 @@
             <input type="password" id="deepseekApiKey"
                    v-model="deepseek.apiKey" placeholder="sk-" class="selectForm"
                    autocomplete="off" spellcheck="false"
-                   @input="scheduleModelLoad('deepseek')" @change="loadModelsImmediately('deepseek')">
+                   @input="scheduleModelLoad('deepseek')" @blur="loadModelsImmediately('deepseek')">
             <a class="field-link" href="https://platform.deepseek.com/api_keys" target="_blank"
                rel="noopener noreferrer">申请密钥</a>
           </div>
@@ -142,8 +145,8 @@
                 </div>
               </transition>
               <transition name="step-drawer">
-                <div class="input-group" v-if="modelMessage">
-                  <span class="save-message" :class="modelMessageType">{{ modelMessage }}</span>
+                <div class="input-group" v-if="translationApiStatus.message || modelMessage">
+                  <span class="save-message" :class="translationApiStatus.blocked ? translationApiStatus.type : modelMessageType">{{ translationApiStatus.message || modelMessage }}</span>
                 </div>
               </transition>
             </div>
@@ -167,12 +170,120 @@
 
         <transition name="step-drawer">
           <div class="input-group" v-if="shouldShowSaveButton()">
-            <button type="submit">保存</button>
+            <button type="submit" :disabled="translationApiStatus.blocked">保存</button>
             <span v-if="saveMessage" :class="['save-message', saveMessageType]">
               {{ saveMessage }}
             </span>
           </div>
         </transition>
+        </fieldset>
+
+        <fieldset class="review-config">
+        <legend>校对</legend>
+        <div class="input-group">
+          <label class="review-toggle" for="reviewEnabled">
+            <input type="checkbox" id="reviewEnabled" v-model="reviewEnabled" @change="handleReviewToggle">
+            启用 AI 辅助校对（额外消耗 API 用量）
+          </label>
+        </div>
+        <transition name="step-drawer">
+        <div v-if="reviewEnabled" class="review-drawer" aria-label="AI 校对配置">
+          <fieldset :disabled="isReviewing" class="review-fields">
+            <div class="input-group">
+              <label for="reviewProvider">选择校对 API：</label>
+              <select id="reviewProvider" class="selectForm" :value="reviewConfig.provider"
+                      @change="editReviewConfig('provider', $event.target.value)">
+                <option disabled value="">请选择校对 API</option>
+                <option value="openai">OpenAI</option>
+                <option value="deepseek">DeepSeek</option>
+              </select>
+              <template v-if="reviewConfig.provider === 'deepseek'">
+                <span class="time-context">当前时段：</span>
+                <span class="deepseek-time-status" :class="deepseekTimeStatus.className">{{ deepseekTimeStatus.label }}</span>
+              </template>
+            </div>
+            <div class="input-group">
+              <label for="reviewApiKey">校对 API 密钥：</label>
+              <input id="reviewApiKey" type="password" class="selectForm" placeholder="sk-" :value="reviewConfig.apiKey"
+                     :disabled="!reviewConfig.provider" autocomplete="off" spellcheck="false"
+                     @input="editReviewConfig('apiKey', $event.target.value)" @blur="loadReviewModels(true)"
+                     @keydown.enter.prevent="saveReviewKeys">
+              <a v-if="reviewConfig.provider" class="field-link"
+                 :href="reviewConfig.provider === 'openai' ? 'https://platform.openai.com/api-keys' : 'https://platform.deepseek.com/api_keys'"
+                 target="_blank" rel="noopener noreferrer">申请密钥</a>
+            </div>
+            <transition name="step-drawer">
+            <div v-if="reviewHasKey" class="review-drawer">
+            <div class="input-group">
+              <label for="reviewModel">校对模型：</label>
+              <select id="reviewModel" class="selectForm" :value="reviewConfig.model"
+                      @change="editReviewConfig('model', $event.target.value)">
+                <option v-for="model in reviewModels" :key="model.id" :value="model.id">{{ model.label }}</option>
+              </select>
+              <a class="field-link"
+                 :href="reviewConfig.provider === 'openai' ? 'https://developers.openai.com/api/docs/pricing' : 'https://api-docs.deepseek.com/quick_start/pricing'"
+                 target="_blank" rel="noopener noreferrer">价格详情</a>
+            </div>
+            <transition name="reasoning-drawer">
+            <div class="input-group" v-if="getReasoningEfforts(reviewConfig.provider, reviewConfig.model).length">
+              <label for="reviewReasoningEffort">校对推理强度：</label>
+              <select id="reviewReasoningEffort" class="selectForm" :value="reviewConfig.reasoningEffort"
+                      @change="editReviewConfig('reasoningEffort', $event.target.value)">
+                <option value="">默认</option>
+                <option v-for="effort in getReasoningEfforts(reviewConfig.provider, reviewConfig.model)" :key="effort" :value="effort">
+                  {{ formatReasoningEffort(effort) }}
+                </option>
+              </select>
+            </div>
+            </transition>
+            <transition name="step-drawer">
+              <div v-if="reviewModelMessage" class="input-group" role="status">
+                <span class="save-message" :class="reviewModelMessageType">{{ reviewModelMessage }}</span>
+              </div>
+            </transition>
+            </div>
+            </transition>
+            <div v-if="reviewCustomConfig" class="input-group">
+              <button type="button" @click="resetReviewConfig">恢复跟随翻译配置</button>
+            </div>
+            <p v-else-if="selectedApi === 'youdao'" class="review-note">有道不支持 AI 校对，请单独选择模型服务；有道翻译仍可独立使用。</p>
+            <transition name="step-drawer">
+            <div class="input-group" v-if="reviewReady">
+              <label for="reviewScope">校对范围：</label>
+              <select id="reviewScope" v-model="reviewScope" class="selectForm">
+                <option value="suspected">只校对疑似项</option>
+                <option value="all">校对全部新增/修改项</option>
+              </select>
+            </div>
+            </transition>
+            <transition name="step-drawer">
+              <div v-if="reviewHasKey && reviewModelsCompleted" class="input-group">
+                <button type="button" @click="saveReviewKeys" :disabled="reviewApiStatus.blocked">保存</button>
+                <span v-if="reviewSaveMessage" class="save-message" :class="reviewSaveMessageType">{{ reviewSaveMessage }}</span>
+              </div>
+            </transition>
+          </fieldset>
+          <transition name="step-drawer">
+          <div v-if="reviewReady || isReviewing" class="review-drawer">
+          <p class="review-note" v-if="hasTranslatedJson && !reviewPlan.error">
+            当前范围 {{ reviewPlan.items.length }} 项，已缓存 {{ reviewPlan.items.filter(item => item.result).length }} 项；
+            预计新增 {{ reviewPlan.batches.length }} 批请求（长文本会增加用量）。
+            <span v-if="reviewPlan.skipped">{{ reviewPlan.skipped }} 项缺少非空译文，未纳入校对。</span>
+          </p>
+          <div class="review-actions">
+            <button type="button" id="startReview" @click="startReview"
+                    :disabled="!hasTranslatedJson || reviewApiStatus.blocked || isReviewing || isTranslating || !!reviewPlan.error || !reviewPlan.batches.length || !reviewConfig.provider || !reviewConfig.apiKey.trim() || !reviewConfig.model.trim()">
+              {{ isReviewing ? '校对中……' : '重新校对 JSON' }}
+            </button>
+            <button v-if="isReviewing" type="button" @click="stopReview" :disabled="reviewStopRequested">停止后续批次</button>
+          </div>
+          </div>
+          </transition>
+          <p v-if="reviewMessage" class="status-message" role="status" aria-live="polite">{{ reviewMessage }}</p>
+        </div>
+        </transition>
+        </fieldset>
+        </div>
       </fieldset>
     </form>
 
@@ -184,10 +295,10 @@
                   :title="!canCompare() ? '请先至少上传新旧英文文件' : ''"
                   @click="compare">对比
           </button>
-          <button type="button" :disabled="!isApiConfigured() || isTranslating"
-                  :title="isTranslating ? '正在翻译，请稍候' : (!isApiConfigured() ? '请先配置翻译 API' : '')"
+          <button type="button" :disabled="!isApiConfigured() || isTranslating || isReviewing"
+                  :title="isTranslating ? '正在翻译，请稍候' : (isReviewing ? '正在校对，请稍候' : (translationApiStatus.message || (!isApiConfigured() ? '请先配置翻译 API' : '')))"
                   @click="autoTranslate">
-            {{ isTranslating ? '翻译中……' : '自动翻译' }}
+            {{ isTranslating ? '翻译中……' : (isReviewing ? '校对中……' : (reviewEnabled ? '自动翻译并校对' : '自动翻译')) }}
           </button>
         </div>
 
@@ -241,6 +352,62 @@
                   @click="copyToClipboard">复制到剪切板
           </button>
         </div>
+        <details v-if="reviewEnabled && hasTranslatedJson && reviewPlan.items.length" class="review-results" open>
+          <summary>校对建议：{{ reviewPlan.items.filter(item => !item.handled && item.result?.status === 'issue').length }} 项建议检查，{{ reviewPlan.items.filter(item => !item.handled && item.result?.status === 'uncertain').length }} 项待人工确认，{{ reviewPlan.items.filter(item => item.handled).length }} 项已处理</summary>
+          <div class="input-group">
+            <label for="reviewFilter">显示条目：</label>
+            <select id="reviewFilter" class="selectForm" v-model="reviewFilter">
+              <option value="attention">待处理</option><option value="handled">已处理</option><option value="all">全部</option>
+            </select>
+          </div>
+          <p v-if="reviewEditMessage" class="error-message" role="status">{{ reviewEditMessage }}</p>
+          <p v-if="!reviewEditorItems.length">当前没有符合条件的条目。</p>
+          <div class="review-table-wrapper">
+            <table class="review-table">
+              <thead><tr><th>条目</th><th>当前内容</th><th>校对结论与建议</th></tr></thead>
+              <tbody>
+                <tr v-for="item in reviewEditorItems" :key="item.fingerprint">
+                  <td><span :class="{'diff-green': item.record.changeType === 'added', 'diff-blue': item.record.changeType === 'changed'}">{{ item.record.key }}<template v-if="item.record.changeType === 'changed'">（{{ item.record.oldEnglish }} => {{ item.record.newEnglish }}）</template></span>
+                    <details v-if="item.record.reasons.length"><summary>候选原因</summary><p v-for="reason in item.record.reasons" :key="reason">{{ reason }}</p></details>
+                  </td>
+                  <td>
+                    <p>英文：{{ item.record.newEnglish }}</p>
+                    <label :for="'review-draft-' + item.record.id">当前译文：</label>
+                    <textarea :id="'review-draft-' + item.record.id" class="review-translation" :value="getReviewDraft(item)"
+                              :disabled="isReviewing || isTranslating" @input="setReviewDraft(item, $event.target.value)"></textarea>
+                    <div class="review-actions">
+                      <button type="button" :disabled="isReviewing || isTranslating || getReviewDraft(item) === item.record.translation"
+                              @click="applyReviewEdit(item, 'edited')">保存修改</button>
+                      <button v-if="getReviewDraft(item) !== item.record.translation" type="button"
+                              @click="setReviewDraft(item, item.record.translation)">放弃编辑</button>
+                    </div>
+                  </td>
+                  <td>
+                    <p v-if="item.decision"><strong>{{ {accepted: '已采纳建议', edited: '已保存修改', kept: '已保留原译'}[item.decision.action] }}</strong><span v-if="!item.result">，待重新校对</span></p>
+                    <template v-for="result in [item.result || item.decision?.result]">
+                    <template v-if="result">
+                      <strong>{{ {pass: '未发现问题', issue: '建议检查', uncertain: '待人工确认'}[result.status] }}{{ !item.result ? '（修改前）' : '' }}</strong>
+                      <p v-if="result.reason">{{ result.reason }}</p>
+                      <p v-if="result.suggestion">建议：{{ result.suggestion }}</p>
+                      <template v-if="result.replacement"><p>建议译文：</p><pre class="review-replacement">{{ result.replacement }}</pre></template>
+                      <p v-if="result.replacementError" class="error-message">建议译文结构不符，请手动编辑。</p>
+                    </template>
+                    <span v-else>{{ item.error || '尚未校对 / 内容或配置已变化' }}</span>
+                    </template>
+                    <div class="review-actions">
+                      <button v-if="item.result?.status === 'issue' && item.result.replacement && !item.handled" type="button"
+                              :disabled="isReviewing || isTranslating" @click="applyReviewEdit(item, 'accepted')">采纳建议</button>
+                      <button v-if="item.result && !item.handled" type="button" :disabled="isReviewing || isTranslating"
+                              @click="keepReviewTranslation(item)">保留原译</button>
+                      <button v-if="item.decision" type="button" :disabled="isReviewing || isTranslating"
+                              @click="undoReviewEdit(item)">撤销处理</button>
+                    </div>
+                  </td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+        </details>
       </fieldset>
 
       <fieldset id="introduction">
@@ -256,7 +423,15 @@
             然后点击 【对比】 获取差异内容。
           </li>
           <li class="introduction-list-li">
-            点击 【自动翻译】。翻译期间按钮会显示“翻译中……”并暂时禁用；完成后页面会显示“翻译并整理完成。”。
+            点击 【自动翻译】；启用校对后按钮显示【自动翻译并校对】，翻译成功后按所选范围自动校对。
+            运行期间按钮显示“翻译中……”或“校对中……”并暂时禁用。校对失败不影响已生成的译文及导出。
+          </li>
+          <li class="introduction-list-li">
+            如需校对，可勾选 API 配置区的【AI 辅助校对】，选择“只校对疑似项”或“校对全部新增/修改项”，
+            网页成功生成翻译后的 JSON 后，可点击【重新校对 JSON】检查当前译文或重试未完成项。默认关闭，勾选本身不会发起校对请求。
+            校对配置持续跟随翻译配置，手动修改后独立；可使用不同服务或模型校对，有道用户需另配模型服务。
+            校对不会自动修改译文或阻止导出。可逐项采纳完整建议译文、保留原译或手动编辑后保存，也可撤销处理。
+            保存会同步更新输出 JSON；修改后的条目可重新校对，内容未变化的结果会复用。
           </li>
           <li class="introduction-list-li">
             导出并覆盖 strings.json 文件。
@@ -451,6 +626,7 @@
       </ul>
     </div>
   </div>
+  <script defer src="./assets/js/reviewer.js"></script>
   <script defer src="./assets/js/comparator.js"></script>
 </body>
 </html>

@@ -1,4 +1,4 @@
-# 触发条件：比较器页面或 Pages 工作流更新，或手动触发。
+# 触发条件：README、比较器页面、词表构建脚本或 Pages 工作流更新，或手动触发。
 # 行为：PR 和 feature 分支只校验；master 分支推送后自动部署到 GitHub Pages。
 name: Deploy comparator to GitHub Pages
 
@@ -8,10 +8,14 @@ on:
       - master
       - 'feature/**'
     paths:
+      - 'README.md'
+      - 'scripts/comparator.cjs'
       - 'docs/**'
       - '.github/workflows/pages.yml'
   pull_request:
     paths:
+      - 'README.md'
+      - 'scripts/comparator.cjs'
       - 'docs/**'
       - '.github/workflows/pages.yml'
   workflow_dispatch:
@@ -42,6 +46,11 @@ jobs:
       - name: Validate JavaScript syntax
         run: node --check docs/assets/js/comparator.js
 
+      - name: Build comparator with README terms
+        run: |
+          node scripts/comparator.cjs _site
+          node --check _site/assets/js/comparator.js
+
   deploy:
     if: >-
       github.event_name == 'workflow_dispatch' ||
@@ -58,10 +67,13 @@ jobs:
       - name: Configure GitHub Pages
         uses: actions/configure-pages@v6
 
+      - name: Build comparator with README terms
+        run: node scripts/comparator.cjs _site
+
       - name: Upload Pages artifact
         uses: actions/upload-pages-artifact@v5
         with:
-          path: docs
+          path: _site
 
       - name: Deploy to GitHub Pages
         id: deployment

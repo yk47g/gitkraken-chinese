@@ -71,6 +71,98 @@ header{
   box-sizing: border-box;
 }
 
+/* 翻译与校对复用相同的表单控件和分组样式。 */
+.api-columns{
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  align-items: start;
+  gap: 8px;
+}
+
+.translation-config,
+.review-config{
+  min-width: 0;
+}
+
+.api-columns .input-group{
+  flex-wrap: wrap;
+}
+
+.input-group .review-toggle{
+  width: auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.review-fields{
+  border: 0;
+  padding: 0;
+  margin: 0;
+  min-width: 0;
+}
+
+.review-note{
+  margin: 4px 0;
+}
+
+.review-actions{
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+/* 校对建议使用普通表格，长内容在区域内滚动。 */
+.review-table-wrapper{
+  overflow: auto;
+  max-height: 480px;
+}
+
+.review-table{
+  width: 100%;
+  border-collapse: collapse;
+  table-layout: fixed;
+}
+
+.review-table th,
+.review-table td{
+  padding: 8px;
+  border: 1px solid #ccc;
+  vertical-align: top;
+  text-align: left;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+
+.review-table p{
+  margin: 4px 0;
+}
+
+/* 逐条编辑沿用页面字体和原生表单，长译文可调整编辑高度。 */
+.review-translation{
+  box-sizing: border-box;
+  width: 100%;
+  min-height: 100px;
+  resize: vertical;
+  font: inherit;
+  margin: 4px 0;
+}
+
+.review-replacement{
+  font: inherit;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  margin: 4px 0;
+}
+
+.review-table th:first-child{
+  width: 22%;
+}
+
+.review-table th:nth-child(2){
+  width: 35%;
+}
+
 /* DeepSeek 峰谷时段状态 */
 .time-context{
   margin-left: 10px;
@@ -142,6 +234,12 @@ header{
   margin-bottom: 4px;
   opacity: 1;
   transform: translateY(0);
+}
+
+/* 校对抽屉包含多行说明，展开时为窄屏换行留出空间。 */
+.review-drawer.step-drawer-enter-to,
+.review-drawer.step-drawer-leave-from{
+  max-height: 1000px;
 }
 
 /* 使用说明区域 */
@@ -262,6 +360,12 @@ summary{
 }
 
 /* 响应式布局 */
+@media (max-width: 1100px){
+  .api-columns{
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
 @media (max-width: 1001px){
   .operation{
     display: grid;

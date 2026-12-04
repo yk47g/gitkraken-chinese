@@ -292,13 +292,13 @@ const app = Vue.createApp({
           if (type === 'newEn') {
             this.menuStringsNewEn = [];
             this.newFileRawLines = rawText.split(/\r?\n/);
-            this.processJsonKeys(jsonObj, 'newEn');
+            this.processJsonKeys(jsonObj, 'newEn', rawText);
           } else if (type === 'oldZh') {
             this.menuStringsOldZh = [];
-            this.processJsonKeys(jsonObj, 'oldZh');
+            this.processJsonKeys(jsonObj, 'oldZh', rawText);
           } else {
             this.menuStringsOldEn = [];
-            this.processJsonKeys(jsonObj, 'oldEN');
+            this.processJsonKeys(jsonObj, 'oldEN', rawText);
           }
         } catch (e) {
           this.errorMsg = '文件内容无效，无法解析为 JSON。';
@@ -308,15 +308,18 @@ const app = Vue.createApp({
     },
 
     /**
-     * 将 JSON 里的 languageOption/menuStrings/strings 提取为数组
-     * @param json
-     * @param fileType
+     * 提取语言文件的键值及原始字符串写法。
+     *
+     * @param {Object} json 已解析的语言文件。
+     * @param {'newEn'|'oldZh'|'oldEN'} fileType 文件类型。
+     * @param {string} rawText 文件原文，用于保留 JSON 转义。
      */
-    processJsonKeys(json, fileType) {
+    processJsonKeys(json, fileType, rawText = '') {
+      const rawValues = this.getRawJsonValues(rawText);
       ['languageOption', 'menuStrings', 'strings'].forEach(scope => {
         if (!json[scope]) return;
         Object.keys(json[scope]).forEach(key => {
-          const item = {key, value: json[scope][key], scope};
+          const item = {key, value: json[scope][key], scope, rawValue: rawValues.get(scope + '\u0000' + key)};
           if (fileType === 'newEn') {
             this.menuStringsNewEn.push(item);
           } else if (fileType === 'oldZh') {
@@ -326,6 +329,43 @@ const app = Vue.createApp({
           }
         });
       });
+    },
+
+    /**
+     * 按作用域读取字符串值的原始 JSON 转义，支持键值位于同一行。
+     *
+     * @param {string} rawText 已通过 JSON 解析的文件原文。
+     * @return {Map<string, string>} 作用域与键名对应的原始字符串内容。
+     */
+    getRawJsonValues(rawText) {
+      const values = new Map();
+      const tokens = /"((?:\\.|[^"\\])*)"\s*(:)?|[{}\[\]]/g;
+      let depth = 0;
+      let scope = null;
+      let key = null;
+      for (const match of rawText.matchAll(tokens)) {
+        if (match[1] !== undefined) {
+          if (match[2]) {
+            const name = JSON.parse(`"${match[1]}"`);
+            if (depth === 1) {
+              scope = ['languageOption', 'menuStrings', 'strings'].includes(name) ? name : null;
+            } else if (depth === 2) {
+              key = name;
+            }
+          } else if (depth === 2 && scope !== null && key !== null) {
+            values.set(scope + '\u0000' + key, match[1]);
+          }
+        } else if (match[0] === '{' || match[0] === '[') {
+          depth++;
+        } else {
+          depth--;
+          if (depth < 2) {
+            scope = null;
+            key = null;
+          }
+        }
+      }
+      return values;
     },
 
     /**
@@ -411,25 +451,55 @@ const app = Vue.createApp({
     },
 
     /**
-     * 转义 JSON 值
-     * @param str JSON 值
-     * @return {string} 转义后的值
+     * 转义 JSON 值，并沿用参考原文中相同字符的转义写法。
+     *
+     * @param {string} str 需要输出的字符串。
+     * @param {string|undefined} rawValue 不含外围引号的参考 JSON 字符串。
+     * @return {string} 不含外围引号的 JSON 字符串。
      */
-    escapeJsonValue(str) {
+    escapeJsonValue(str, rawValue) {
       if (typeof str !== 'string') {
         str = String(str);
       }
-      return JSON.stringify(str).slice(1, -1);
+      if (typeof rawValue !== 'string') {
+        return JSON.stringify(str).slice(1, -1);
+      }
+      if (JSON.parse(`"${rawValue}"`) === str) {
+        return rawValue;
+      }
+
+      const tokens = rawValue.match(/\\u[\da-fA-F]{4}|\\["\\/bfnrt]|[^\\]/gu) || [];
+      const spellings = new Map();
+      for (let i = 0; i < tokens.length; i++) {
+        let raw = tokens[i];
+        let character = JSON.parse(`"${raw}"`);
+        // UTF-16 代理对共同表示一个字符，需要共同保留原始写法。
+        if (/^[\uD800-\uDBFF]$/.test(character) && i + 1 < tokens.length) {
+          const next = JSON.parse(`"${tokens[i + 1]}"`);
+          if (/^[\uDC00-\uDFFF]$/.test(next)) {
+            raw += tokens[++i];
+            character += next;
+          }
+        }
+        if (!spellings.has(character)) {
+          spellings.set(character, {values: [], index: 0, escaped: false});
+        }
+        const entry = spellings.get(character);
+        entry.values.push(raw);
+        entry.escaped ||= raw.includes('\\');
+      }
+
+      return Array.from(str, character => {
+        const entry = spellings.get(character);
+        return entry?.escaped && entry.index < entry.values.length
+            ? entry.values[entry.index++]
+            : JSON.stringify(character).slice(1, -1);
+      }).join('');
     },
 
     /**
-     * 自动生成 JSON
-     * 基于旧版中文文件做合并，但行顺序和空行以新版英文文件为模板重构
-     * 差异项：
-     *   -added：新增 => 输出中文翻译或保留新版英文字符（若未翻译）
-     *   -removed：删减
-     *   -changed： 替换为新版英文（深度对比时）
-     *   - 未出现在 diffItems 的 => 保留旧版中文翻译
+     * 按新版英文的布局生成 JSON，保留键名及来源字符串的转义写法。
+     * 新增和修改项采用翻译结果，尚未翻译时采用新版英文；未变化的项沿用旧中文。
      */
     autoGen() {
       // 1. 把旧版中文转为字典
@@ -439,7 +509,7 @@ const app = Vue.createApp({
         strings: {}
       };
       this.menuStringsOldZh.forEach(item => {
-        oldCnDict[item.scope][item.key] = item.value;
+        oldCnDict[item.scope][item.key] = item;
       });
 
       // 2. 把差异项变成 map
@@ -511,18 +581,19 @@ const app = Vue.createApp({
           } else if (diffInfo.type === 'added' || diffInfo.type === 'changed') {
             // 如果存在翻译结果，则使用翻译结果，否则使用原始 newValue
             const finalValue = diffInfo.translatedValue ? diffInfo.translatedValue : diffInfo.newValue;
-            const escapedVal = this.escapeJsonValue(finalValue);
-            const newLine = `${leadingSpaces}"${this.escapeJsonValue(parsedKey)}": "${escapedVal}"${trailingComma}`;
+            const escapedVal = this.escapeJsonValue(finalValue, rawVal);
+            const newLine = `${leadingSpaces}"${rawKey}": "${escapedVal}"${trailingComma}`;
             resultLines.push(newLine);
           } else {
             // 大概应该可能差不多不会跳到这里吧 ww
           }
         } else {
           // 无差异 => 优先保留旧版翻译，缺少旧版中文时回退到新版英文
-          const oldVal = oldCnDict[scopeName][parsedKey];
-          const finalVal = (typeof oldVal === 'string') ? oldVal : parsedVal;
-          const escapedVal = this.escapeJsonValue(finalVal);
-          const newLine = `${leadingSpaces}"${this.escapeJsonValue(parsedKey)}": "${escapedVal}"${trailingComma}`;
+          const oldItem = oldCnDict[scopeName][parsedKey];
+          const hasOldValue = typeof oldItem?.value === 'string';
+          const finalVal = hasOldValue ? oldItem.value : parsedVal;
+          const escapedVal = this.escapeJsonValue(finalVal, hasOldValue ? oldItem.rawValue ?? rawVal : rawVal);
+          const newLine = `${leadingSpaces}"${rawKey}": "${escapedVal}"${trailingComma}`;
           resultLines.push(newLine);
         }
       }
